@@ -34,16 +34,24 @@ syna_usb_open_interface(SynaUsb *usb, gboolean allow_reset, GError **error)
   if (usb->claimed)
     return TRUE;
 
-  if (!g_usb_device_open(usb->udev, &local_err)) {
+  for (int attempt = 0; attempt < 3; attempt++) {
+    g_clear_error(&local_err);
+    if (g_usb_device_open(usb->udev, &local_err)) {
+      usb->opened_by_us = TRUE;
+      break;
+    }
     if (g_error_matches(local_err, G_USB_DEVICE_ERROR, G_USB_DEVICE_ERROR_ALREADY_OPEN)) {
       g_clear_error(&local_err);
       usb->opened_by_us = FALSE;
-    } else {
-      g_propagate_error(error, g_steal_pointer(&local_err));
-      return FALSE;
+      break;
     }
-  } else {
-    usb->opened_by_us = TRUE;
+    if (attempt < 2 &&
+        g_error_matches(local_err, G_USB_DEVICE_ERROR, G_USB_DEVICE_ERROR_BUSY)) {
+      g_usleep(100000);
+      continue;
+    }
+    g_propagate_error(error, g_steal_pointer(&local_err));
+    return FALSE;
   }
 
   /* Ensure configuration 1 is selected if unconfigured */
@@ -71,16 +79,28 @@ syna_usb_open_interface(SynaUsb *usb, gboolean allow_reset, GError **error)
     }
   }
 
-  if (!g_usb_device_claim_interface(usb->udev, 0, G_USB_DEVICE_CLAIM_INTERFACE_NONE, error)) {
+  for (int attempt = 0; attempt < 3; attempt++) {
+    g_clear_error(&local_err);
+    if (g_usb_device_claim_interface(usb->udev, 0,
+                                     G_USB_DEVICE_CLAIM_INTERFACE_NONE,
+                                     &local_err)) {
+      usb->claimed = TRUE;
+      return TRUE;
+    }
+    if (attempt < 2 &&
+        g_error_matches(local_err, G_USB_DEVICE_ERROR, G_USB_DEVICE_ERROR_BUSY)) {
+      g_usleep(100000);
+      continue;
+    }
     if (usb->opened_by_us) {
       g_usb_device_close(usb->udev, NULL);
       usb->opened_by_us = FALSE;
     }
+    g_propagate_error(error, g_steal_pointer(&local_err));
     return FALSE;
   }
 
-  usb->claimed = TRUE;
-  return TRUE;
+  return FALSE;
 }
 
 void
@@ -228,6 +248,23 @@ syna_usb_wait_int(SynaUsb *usb,
 
     g_propagate_error(error, g_steal_pointer(&local_err));
     return FALSE;
+  }
+}
+
+void
+syna_usb_drain_int(SynaUsb *usb, guint timeout_ms)
+{
+  uint8_t buf[1024];
+  gsize actual = 0;
+
+  if (!usb || !usb->udev || !usb->claimed)
+    return;
+
+  while (g_usb_device_interrupt_transfer(usb->udev, SYNA_EP_INT_IN,
+                                         buf, sizeof(buf), &actual,
+                                         timeout_ms, NULL, NULL)) {
+    /* First drain waits up to timeout_ms; subsequent draining only clears queued packets. */
+    timeout_ms = 20;
   }
 }
 

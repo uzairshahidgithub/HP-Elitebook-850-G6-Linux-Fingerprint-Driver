@@ -1034,103 +1034,120 @@ syna_sensor_open(SynaSensor *s, GError **error)
   return calibrate_sensor(s, error);
 }
 
+static void
+stop_capture_cmd(SynaTls *tls)
+{
+  uint8_t stop_cmd = 0x04;
+  uint8_t *srsp = NULL;
+  size_t srsp_len = 0;
+
+  syna_tls_cmd(tls, &stop_cmd, 1, &srsp, &srsp_len, NULL, NULL);
+  g_free(srsp);
+}
+
 gboolean
 syna_sensor_capture(SynaSensor *s, SynaCaptureMode mode,
                     gboolean *retry_needed, GCancellable *cancellable,
                     GError **error)
 {
   *retry_needed = FALSE;
-  size_t cmd_len = 0;
-  uint8_t *cmd = build_cmd_02(s, mode, &cmd_len);
-  uint8_t *rsp = NULL;
-  size_t rsp_len = 0;
 
-  gboolean ok = syna_tls_cmd(s->tls, cmd, cmd_len, &rsp, &rsp_len, cancellable, error);
-  g_free(cmd);
-  if (!ok) return FALSE;
-
-  ok = syna_check_status(rsp, rsp_len, "capture_start", error);
-  g_free(rsp);
-  if (!ok) return FALSE;
-
-  gboolean stopped = FALSE;
-  uint8_t ibuf[1024];
-  size_t ilen = 0;
-
-  /* Wait start ack (b[0] == 0) */
-  if (!syna_usb_wait_int(s->tls->usb, ibuf, sizeof(ibuf), &ilen, cancellable, error))
-    goto cleanup;
-  if (ilen < 1 || ibuf[0] != 0) {
-    g_set_error(error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO,
-                "Unexpected start interrupt 0x%02x", ilen ? ibuf[0] : 0xff);
-    goto cleanup;
-  }
-
-  /* Wait for finger (0x02, or 0x03 directly on 0xd51/0x969) */
-  gboolean have_saved = FALSE;
   while (TRUE) {
-    if (!syna_usb_wait_int(s->tls->usb, ibuf, sizeof(ibuf), &ilen, cancellable, error))
-      goto cleanup;
-    if (ilen >= 1 && ibuf[0] == 2)
-      break;
-    if (ilen >= 1 && ibuf[0] == 3 &&
-        (s->real_device_type == 0x0d51 || s->real_device_type == 0x0969)) {
-      have_saved = TRUE;
-      break;
-    }
-  }
+    if (cancellable && g_cancellable_set_error_if_cancelled(cancellable, error))
+      return FALSE;
 
-  /* Wait capture complete (b[0] == 3 && (b[2] & 4)) */
-  while (TRUE) {
-    if (!have_saved) {
-      if (!syna_usb_wait_int(s->tls->usb, ibuf, sizeof(ibuf), &ilen, cancellable, error))
-        goto cleanup;
-    }
-    have_saved = FALSE;
-    if (ilen < 3 || ibuf[0] != 3) {
-      g_set_error(error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO,
-                  "Unexpected capture interrupt 0x%02x", ilen ? ibuf[0] : 0xff);
-      goto cleanup;
-    }
-    if (ibuf[2] & 4)
-      break;
-  }
+    size_t cmd_len = 0;
+    uint8_t *cmd = build_cmd_02(s, mode, &cmd_len);
+    uint8_t *rsp = NULL;
+    size_t rsp_len = 0;
 
-  /* get_prg_status2: 51 00 20 00 00 */
-  static const uint8_t prg2[5] = { 0x51, 0x00, 0x20, 0x00, 0x00 };
-  if (!syna_tls_cmd(s->tls, prg2, sizeof(prg2), &rsp, &rsp_len, NULL, error))
-    goto cleanup;
-  if (!syna_check_status(rsp, rsp_len, "get_prg_status2", error)) {
+    gboolean ok = syna_tls_cmd(s->tls, cmd, cmd_len, &rsp, &rsp_len, cancellable, error);
+    g_free(cmd);
+    if (!ok)
+      return FALSE;
+
+    ok = syna_check_status(rsp, rsp_len, "capture_start", error);
     g_free(rsp);
-    goto cleanup;
-  }
-  if (rsp_len >= 18) {
-    uint32_t scan_err = rd32(rsp + 14);
-    if (scan_err != 0) {
-      fp_dbg("Capture quality problem: 0x%04x", scan_err);
-      *retry_needed = TRUE;
+    rsp = NULL;
+    if (!ok)
+      return FALSE;
+
+    uint8_t ibuf[1024];
+    size_t ilen = 0;
+
+    /* Wait start ack (b[0] == 0) */
+    if (!syna_usb_wait_int(s->tls->usb, ibuf, sizeof(ibuf), &ilen, cancellable, error))
+      goto attempt_fail;
+    if (ilen < 1 || ibuf[0] != 0) {
+      g_set_error(error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO,
+                  "Unexpected start interrupt 0x%02x", ilen ? ibuf[0] : 0xff);
+      goto attempt_fail;
     }
-  }
-  g_free(rsp);
 
-  /* Stop capture cleanup */
-  uint8_t stop_cmd = 0x04;
-  uint8_t *srsp = NULL;
-  size_t srsp_len = 0;
-  syna_tls_cmd(s->tls, &stop_cmd, 1, &srsp, &srsp_len, NULL, NULL);
-  g_free(srsp);
-  stopped = TRUE;
-  return TRUE;
+    /* Wait for finger (0x02, or 0x03 directly on 0xd51/0x969) */
+    gboolean have_saved = FALSE;
+    while (TRUE) {
+      if (!syna_usb_wait_int(s->tls->usb, ibuf, sizeof(ibuf), &ilen, cancellable, error))
+        goto attempt_fail;
+      if (ilen >= 1 && ibuf[0] == 2)
+        break;
+      if (ilen >= 1 && ibuf[0] == 3 &&
+          (s->real_device_type == 0x0d51 || s->real_device_type == 0x0969)) {
+        have_saved = TRUE;
+        break;
+      }
+    }
 
-cleanup:
-  if (!stopped) {
-    uint8_t stop_cmd = 0x04;
-    uint8_t *srsp = NULL;
-    size_t srsp_len = 0;
-    syna_tls_cmd(s->tls, &stop_cmd, 1, &srsp, &srsp_len, NULL, NULL);
-    g_free(srsp);
+    /* Wait capture complete (b[0] == 3 && (b[2] & 4)) */
+    while (TRUE) {
+      if (!have_saved) {
+        if (!syna_usb_wait_int(s->tls->usb, ibuf, sizeof(ibuf), &ilen, cancellable, error))
+          goto attempt_fail;
+      }
+      have_saved = FALSE;
+      if (ilen < 3 || ibuf[0] != 3) {
+        g_set_error(error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO,
+                    "Unexpected capture interrupt 0x%02x", ilen ? ibuf[0] : 0xff);
+        goto attempt_fail;
+      }
+      if (ibuf[2] & 4)
+        break;
+    }
+
+    /* get_prg_status2: 51 00 20 00 00 */
+    static const uint8_t prg2[5] = { 0x51, 0x00, 0x20, 0x00, 0x00 };
+    if (!syna_tls_cmd(s->tls, prg2, sizeof(prg2), &rsp, &rsp_len, NULL, error))
+      goto attempt_fail;
+
+    /* Sensor returns 0x0007 when the hardware capture poll window expires without a finger. */
+    uint16_t prg_status = syna_rsp_status(rsp, rsp_len);
+    if (prg_status == 0x0007) {
+      g_free(rsp);
+      stop_capture_cmd(s->tls);
+      fp_dbg("Capture poll window expired with no finger (0x0007); re-arming");
+      continue;
+    }
+
+    if (!syna_check_status(rsp, rsp_len, "get_prg_status2", error)) {
+      g_free(rsp);
+      goto attempt_fail;
+    }
+    if (rsp_len >= 18) {
+      uint32_t scan_err = rd32(rsp + 14);
+      if (scan_err != 0) {
+        fp_dbg("Capture quality problem: 0x%04x", scan_err);
+        *retry_needed = TRUE;
+      }
+    }
+    g_free(rsp);
+
+    stop_capture_cmd(s->tls);
+    return TRUE;
+
+attempt_fail:
+    stop_capture_cmd(s->tls);
+    return FALSE;
   }
-  return FALSE;
 }
 
 gboolean
@@ -1164,8 +1181,10 @@ syna_sensor_match(SynaSensor *s,
   if (!syna_usb_wait_int(s->tls->usb, ibuf, sizeof(ibuf), &ilen, cancellable, error))
     goto finish_cleanup;
 
-  if (ilen >= 1 && ibuf[0] == 5) {
-    /* 05 00 31 04 db -> Finger did not match any enrolled template */
+  if (ilen >= 1 && (ibuf[0] == 5 ||
+      (ibuf[0] == 4 && ilen >= 5 &&
+       ibuf[1] == 0x00 && ibuf[2] == 0x01 && ibuf[3] == 0x00 && ibuf[4] == 0xdb))) {
+    /* 05 ... or 04 00 01 00 db -> Finger did not match any enrolled template */
     *outcome = SYNA_MATCH_NO_MATCH;
     goto finish_ok;
   }

@@ -185,49 +185,56 @@ probe_worker(GTask *task, gpointer source_object, gpointer task_data G_GNUC_UNUS
   self->tls_init_done = TRUE;
 
   if (!syna_usb_open_interface(&self->usb, TRUE, &error)) {
+    syna_tls_clear(&self->tls);
+    syna_usb_clear(&self->usb);
+    self->tls_init_done = FALSE;
     g_task_return_error(task, error);
     return;
   }
 
   ProbeResult *res = g_new0(ProbeResult, 1);
+  gboolean ok = FALSE;
 
   if (self->proto == SYNA_PROTO_VALIDITY) {
     SynaRomInfo rom;
     if (!syna_sensor_get_rom_info(&self->tls, &rom, &error)) {
       g_clear_error(&error);
-      if (!syna_usb_reset_device(&self->usb, &error) ||
-          !syna_sensor_get_rom_info(&self->tls, &rom, &error)) {
-        syna_usb_close_interface(&self->usb);
-        syna_tls_clear(&self->tls);
-        syna_usb_clear(&self->usb);
-        probe_result_free(res);
-        g_task_return_error(task, error);
-        return;
+      if (syna_usb_reset_device(&self->usb, &error) &&
+          syna_sensor_get_rom_info(&self->tls, &rom, &error)) {
+        ok = TRUE;
       }
+    } else {
+      ok = TRUE;
     }
-    const SynaDeviceInfo *dinfo = syna_lookup_device_info(rom.major, rom.product);
-    res->device_id = g_strdup_printf("%04x:%04x-%u.%u-%u",
-                                     self->vid, self->pid,
-                                     rom.major, rom.minor, rom.build);
-    res->device_name = g_strdup_printf("Synaptics Fingerprint Reader (%s)",
-                                       dinfo ? dinfo->name : "Validity");
+    if (ok) {
+      const SynaDeviceInfo *dinfo = syna_lookup_device_info(rom.major, rom.product);
+      res->device_id = g_strdup_printf("%04x:%04x-%u.%u-%u",
+                                       self->vid, self->pid,
+                                       rom.major, rom.minor, rom.build);
+      res->device_name = g_strdup_printf("Synaptics Fingerprint Reader (%s)",
+                                         dinfo ? dinfo->name : "Validity");
+    }
   } else {
     SynaTudorInfo tudor;
-    if (!syna_tudor_probe(&self->usb, self->pid, &tudor, &error)) {
-      syna_usb_close_interface(&self->usb);
-      probe_result_free(res);
-      g_task_return_error(task, error);
-      return;
+    if (syna_tudor_probe(&self->usb, self->pid, &tudor, &error)) {
+      ok = TRUE;
+      res->device_id = g_strdup_printf("%04x:%04x-%u.%u-%u",
+                                       self->vid, self->pid,
+                                       tudor.fw_major, tudor.fw_minor, tudor.build_num);
+      res->device_name = g_strdup_printf("Synaptics FS7600 Tudor (06CB:%04X)", self->pid);
     }
-    res->device_id = g_strdup_printf("%04x:%04x-%u.%u-%u",
-                                     self->vid, self->pid,
-                                     tudor.fw_major, tudor.fw_minor, tudor.build_num);
-    res->device_name = g_strdup_printf("Synaptics FS7600 Tudor (06CB:%04X)", self->pid);
   }
 
   syna_usb_close_interface(&self->usb);
   syna_tls_clear(&self->tls);
   syna_usb_clear(&self->usb);
+  self->tls_init_done = FALSE;
+
+  if (!ok) {
+    probe_result_free(res);
+    g_task_return_error(task, error);
+    return;
+  }
 
   g_task_return_pointer(task, res, probe_result_free);
 }
@@ -567,6 +574,25 @@ match_worker(GTask *task, gpointer source_object, gpointer task_data,
     return;
   }
 
+  gboolean retry_needed = FALSE;
+  syna_sensor_glow_start(&self->tls, NULL);
+  gboolean cap_ok = syna_sensor_capture(&self->sensor, SYNA_CAPTURE_IDENTIFY,
+                                        &retry_needed, self->op_cancel, &error);
+  syna_sensor_glow_end(&self->tls, NULL);
+
+  if (!cap_ok) {
+    match_task_result_free(res);
+    g_task_return_error(task, error);
+    return;
+  }
+
+  if (retry_needed) {
+    res->outcome = FPI_MATCH_ERROR;
+    res->report_err = fpi_device_retry_new(FP_DEVICE_RETRY_CENTER_FINGER);
+    g_task_return_pointer(task, res, match_task_result_free);
+    return;
+  }
+
   SynaMatchOutcome chip_outcome = SYNA_MATCH_NO_MATCH;
   uint32_t usrid = 0;
   uint16_t subtype = 0;
@@ -800,6 +826,7 @@ enroll_worker(GTask *task, gpointer source_object, gpointer task_data G_GNUC_UNU
 
   if (error || !tid || !tmpl) {
     syna_sensor_enroll_end(&self->tls, NULL);
+    syna_usb_drain_int(&self->usb, 50);
     g_free(tmpl);
     g_free(tid);
     if (!error)
@@ -846,6 +873,9 @@ enroll_worker(GTask *task, gpointer source_object, gpointer task_data G_GNUC_UNU
   if (!syna_db_new_finger(&self->tls, self->blobs, stg_dbid, user_dbid, subtype,
                           tmpl, tmpl_len, tid, tid_len, &finger_dbid, &error))
     goto db_err;
+
+  /* Consume the DB notification interrupt emitted after flash template storage. */
+  syna_usb_drain_int(&self->usb, 500);
 
   fpi_print_set_type(print, FPI_PRINT_RAW);
   fpi_print_set_device_stored(print, TRUE);

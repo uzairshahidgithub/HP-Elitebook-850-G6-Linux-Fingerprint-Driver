@@ -46,6 +46,8 @@ gboolean syna_usb_wait_int(SynaUsb *usb,
                            GCancellable *cancellable,
                            GError **error);
 
+void     syna_usb_drain_int(SynaUsb *usb, guint timeout_ms);
+
 gboolean syna_usb_ctrl_get_tls_state(SynaUsb *usb, uint8_t *state_out,
                                      size_t state_len, GError **error);
 
