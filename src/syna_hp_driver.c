@@ -316,6 +316,20 @@ syna_validity_send_init(SynaUsb *usb, const SynaPidBlobs *blobs, GError **error)
   return TRUE;
 }
 
+static void
+wait_ms_cancellable(GCancellable *cancellable, guint total_ms)
+{
+  guint waited = 0;
+
+  while (waited < total_ms) {
+    if (cancellable && g_cancellable_is_cancelled(cancellable))
+      break;
+    guint step = MIN(25U, total_ms - waited);
+    g_usleep((gulong)step * 1000UL);
+    waited += step;
+  }
+}
+
 static gboolean
 open_validity(FpiDeviceSynaHp *self, GError **error)
 {
@@ -338,8 +352,12 @@ open_validity(FpiDeviceSynaHp *self, GError **error)
 
   if (!syna_validity_send_init(&self->usb, self->blobs, error)) {
     g_clear_error(error);
-    if (!syna_usb_reset_device(&self->usb, error) ||
-        !syna_validity_send_init(&self->usb, self->blobs, error)) {
+    if (!syna_usb_reset_device(&self->usb, error)) {
+      g_free(serial);
+      return FALSE;
+    }
+    syna_usb_drain_int(&self->usb, 20);
+    if (!syna_validity_send_init(&self->usb, self->blobs, error)) {
       g_free(serial);
       return FALSE;
     }
@@ -349,8 +367,12 @@ open_validity(FpiDeviceSynaHp *self, GError **error)
   SynaFlashInfo finfo;
   if (!syna_flash_get_info(&self->tls, &finfo, error)) {
     g_clear_error(error);
-    if (!syna_usb_reset_device(&self->usb, error) ||
-        !syna_flash_get_info(&self->tls, &finfo, error)) {
+    if (!syna_usb_reset_device(&self->usb, error)) {
+      g_free(serial);
+      return FALSE;
+    }
+    syna_usb_drain_int(&self->usb, 20);
+    if (!syna_flash_get_info(&self->tls, &finfo, error)) {
       g_free(serial);
       return FALSE;
     }
@@ -587,6 +609,7 @@ match_worker(GTask *task, gpointer source_object, gpointer task_data,
   }
 
   if (retry_needed) {
+    wait_ms_cancellable(self->op_cancel, 250);
     res->outcome = FPI_MATCH_ERROR;
     res->report_err = fpi_device_retry_new(FP_DEVICE_RETRY_CENTER_FINGER);
     g_task_return_pointer(task, res, match_task_result_free);
@@ -605,6 +628,7 @@ match_worker(GTask *task, gpointer source_object, gpointer task_data,
   }
 
   if (chip_outcome == SYNA_MATCH_RETRY) {
+    wait_ms_cancellable(self->op_cancel, 250);
     res->outcome = FPI_MATCH_ERROR;
     res->report_err = fpi_device_retry_new(FP_DEVICE_RETRY_CENTER_FINGER);
     g_task_return_pointer(task, res, match_task_result_free);
@@ -777,9 +801,9 @@ enroll_worker(GTask *task, gpointer source_object, gpointer task_data G_GNUC_UNU
   size_t tid_len = 0;
   gint nr_stages = 8;
   gint stage = 0;
+  gint consec_retries = 0;
   const gint max_stages = 16;
-
-  syna_sensor_glow_start(&self->tls, NULL);
+  const gint max_consec_retries = 15;
 
   while (!tid) {
     if (g_cancellable_is_cancelled(self->op_cancel)) {
@@ -788,21 +812,37 @@ enroll_worker(GTask *task, gpointer source_object, gpointer task_data G_GNUC_UNU
     }
 
     gboolean retry_needed = FALSE;
+    syna_sensor_glow_start(&self->tls, NULL);
     if (!syna_sensor_capture(&self->sensor, SYNA_CAPTURE_ENROLL, &retry_needed,
-                             self->op_cancel, &error))
+                             self->op_cancel, &error)) {
+      syna_sensor_glow_end(&self->tls, NULL);
       break;
-
-    if (retry_needed) {
-      post_enroll_progress(ctx, dev, stage, 0,
-                           fpi_device_retry_new(FP_DEVICE_RETRY_CENTER_FINGER));
-      continue;
     }
 
     gboolean step_ok = FALSE;
-    if (!syna_sensor_enroll_step(&self->sensor, &key, &tmpl, &tmpl_len,
-                                 &tid, &tid_len, &step_ok, self->op_cancel, &error))
+    if (!retry_needed &&
+        !syna_sensor_enroll_step(&self->sensor, &key, &tmpl, &tmpl_len,
+                                 &tid, &tid_len, &step_ok, self->op_cancel, &error)) {
+      syna_sensor_glow_end(&self->tls, NULL);
       break;
+    }
 
+    syna_sensor_glow_end(&self->tls, NULL);
+
+    if (retry_needed || !step_ok) {
+      consec_retries++;
+      if (consec_retries >= max_consec_retries) {
+        g_set_error_literal(&error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_GENERAL,
+                            "Enrollment aborted after repeated unreadable samples");
+        break;
+      }
+      post_enroll_progress(ctx, dev, stage, 0,
+                           fpi_device_retry_new(FP_DEVICE_RETRY_CENTER_FINGER));
+      wait_ms_cancellable(self->op_cancel, 450);
+      continue;
+    }
+
+    consec_retries = 0;
     stage++;
     if (tid) {
       gint final_nr = stage;
@@ -820,6 +860,8 @@ enroll_worker(GTask *task, gpointer source_object, gpointer task_data G_GNUC_UNU
     if (bump_nr > 0)
       nr_stages = bump_nr;
     post_enroll_progress(ctx, dev, stage, bump_nr, NULL);
+    /* Pause briefly with LED off so the user lifts before the next touch capture arms. */
+    wait_ms_cancellable(self->op_cancel, 250);
   }
 
   syna_sensor_glow_end(&self->tls, NULL);

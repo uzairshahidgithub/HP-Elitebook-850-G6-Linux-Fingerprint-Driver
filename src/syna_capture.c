@@ -1106,9 +1106,12 @@ syna_sensor_capture(SynaSensor *s, SynaCaptureMode mode,
       }
       have_saved = FALSE;
       if (ilen < 3 || ibuf[0] != 3) {
-        g_set_error(error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO,
-                    "Unexpected capture interrupt 0x%02x", ilen ? ibuf[0] : 0xff);
-        goto attempt_fail;
+        fp_dbg("Unexpected capture interrupt 0x%02x (len=%zu); requesting retry",
+               ilen ? ibuf[0] : 0xff, ilen);
+        stop_capture_cmd(s->tls);
+        syna_usb_drain_int(s->tls->usb, 20);
+        *retry_needed = TRUE;
+        return TRUE;
       }
       if (ibuf[2] & 4)
         break;
@@ -1128,9 +1131,13 @@ syna_sensor_capture(SynaSensor *s, SynaCaptureMode mode,
       continue;
     }
 
-    if (!syna_check_status(rsp, rsp_len, "get_prg_status2", error)) {
+    if (prg_status != 0) {
+      fp_dbg("Capture aborted with sensor status 0x%04x; requesting retry", prg_status);
       g_free(rsp);
-      goto attempt_fail;
+      stop_capture_cmd(s->tls);
+      syna_usb_drain_int(s->tls->usb, 20);
+      *retry_needed = TRUE;
+      return TRUE;
     }
     if (rsp_len >= 18) {
       uint32_t scan_err = rd32(rsp + 14);
@@ -1326,55 +1333,66 @@ syna_sensor_enroll_step(SynaSensor *s, uint32_t *key_inout,
   *tid_out = NULL;
   *tid_len_out = 0;
 
+  GError *local_err = NULL;
+  gboolean started = FALSE;
+  uint32_t next_key = *key_inout;
+  uint8_t *rsp = NULL;
+  size_t rsp_len = 0;
+
   /* 0x68 <key u32> 00000000 */
   uint8_t cmd68[9] = { 0x68 };
   wr32(cmd68 + 1, *key_inout);
   wr32(cmd68 + 5, 0);
 
-  uint8_t *rsp = NULL;
-  size_t rsp_len = 0;
-  if (!syna_tls_cmd(s->tls, cmd68, sizeof(cmd68), &rsp, &rsp_len, cancellable, error))
-    return FALSE;
-  if (!syna_check_status(rsp, rsp_len, "enrollment_update_start", error)) {
+  if (!syna_tls_cmd(s->tls, cmd68, sizeof(cmd68), &rsp, &rsp_len, cancellable, &local_err))
+    goto fail;
+  if (!syna_check_status(rsp, rsp_len, "enrollment_update_start", &local_err)) {
     g_free(rsp);
-    return FALSE;
+    goto fail;
   }
+  started = TRUE;
   if (rsp_len >= 6)
-    *key_inout = rd32(rsp + 2);
+    next_key = rd32(rsp + 2);
   g_free(rsp);
+  rsp = NULL;
 
   uint8_t ibuf[1024];
   size_t ilen = 0;
-  if (!syna_usb_wait_int(s->tls->usb, ibuf, sizeof(ibuf), &ilen, cancellable, error))
-    return FALSE;
+  if (!syna_usb_wait_int(s->tls->usb, ibuf, sizeof(ibuf), &ilen, cancellable, &local_err))
+    goto fail;
 
-  /* append_new_image: call 0x6b, wait_int, call 0x6b */
-  if (!enrollment_update_once(s, *tmpl_inout, *tmpl_len_inout, &rsp, &rsp_len, error))
-    return FALSE;
+  /* append_new_image: call 0x6b, wait_int, call 0x6b (keep key_inout/tmpl_inout untouched until verified) */
+  if (!enrollment_update_once(s, *tmpl_inout, *tmpl_len_inout, &rsp, &rsp_len, &local_err))
+    goto fail;
   g_free(rsp);
+  rsp = NULL;
 
-  if (!syna_usb_wait_int(s->tls->usb, ibuf, sizeof(ibuf), &ilen, cancellable, error))
-    return FALSE;
+  if (!syna_usb_wait_int(s->tls->usb, ibuf, sizeof(ibuf), &ilen, cancellable, &local_err))
+    goto fail;
 
-  if (!enrollment_update_once(s, *tmpl_inout, *tmpl_len_inout, &rsp, &rsp_len, error))
-    return FALSE;
+  if (!enrollment_update_once(s, *tmpl_inout, *tmpl_len_inout, &rsp, &rsp_len, &local_err))
+    goto fail;
 
   if (rsp_len < 4) {
     g_free(rsp);
-    g_set_error(error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO, "Short append_new_image reply");
-    return FALSE;
+    g_set_error(&local_err, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO, "Short append_new_image reply");
+    goto fail;
   }
 
   uint16_t pay_len = rd16(rsp + 2);
   if (4 + (size_t)pay_len > rsp_len) {
     g_free(rsp);
-    g_set_error(error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO, "Truncated append_new_image");
-    return FALSE;
+    g_set_error(&local_err, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO, "Truncated append_new_image");
+    goto fail;
   }
 
   const size_t magic_len = 0x38;
   const uint8_t *p = rsp + 4;
   size_t rem = pay_len;
+  uint8_t *new_tmpl = NULL;
+  size_t new_tmpl_len = 0;
+  uint8_t *new_tid = NULL;
+  size_t new_tid_len = 0;
 
   while (rem >= 4) {
     uint16_t tag = rd16(p);
@@ -1382,19 +1400,58 @@ syna_sensor_enroll_step(SynaSensor *s, uint32_t *key_inout,
     if (magic_len + l > rem)
       break;
     if (tag == 0) {
-      g_free(*tmpl_inout);
-      *tmpl_inout = g_memdup2(p, magic_len + l);
-      *tmpl_len_inout = magic_len + l;
+      g_free(new_tmpl);
+      new_tmpl = g_memdup2(p, magic_len + l);
+      new_tmpl_len = magic_len + l;
     } else if (tag == 3) {
-      g_free(*tid_out);
-      *tid_out = g_memdup2(p + magic_len, l);
-      *tid_len_out = l;
+      g_free(new_tid);
+      new_tid = g_memdup2(p + magic_len, l);
+      new_tid_len = l;
     }
     p += magic_len + l;
     rem -= magic_len + l;
   }
   g_free(rsp);
 
+  /* Close this touch's update transaction unconditionally (mirrors python-validity finally: enrollment_update_end). */
+  syna_sensor_enroll_end(s->tls, NULL);
+
+  if (!new_tmpl && !new_tid) {
+    fp_dbg("Enrollment update returned no usable sample; discarding touch");
+    return TRUE;
+  }
+
+  *key_inout = next_key;
+  if (new_tmpl) {
+    g_free(*tmpl_inout);
+    *tmpl_inout = new_tmpl;
+    *tmpl_len_inout = new_tmpl_len;
+  }
+  if (new_tid) {
+    *tid_out = new_tid;
+    *tid_len_out = new_tid_len;
+  }
+
   *stage_passed = TRUE;
   return TRUE;
+
+fail:
+  if (started)
+    syna_sensor_enroll_end(s->tls, NULL);
+
+  /* If not cancelled and not a USB transport/disconnect error, discard this wrong sample cleanly and retry. */
+  if (local_err &&
+      !(cancellable && g_cancellable_is_cancelled(cancellable)) &&
+      !g_error_matches(local_err, G_IO_ERROR, G_IO_ERROR_CANCELLED) &&
+      local_err->domain != G_USB_DEVICE_ERROR) {
+    fp_dbg("Enrollment step rejected sample (%s); discarding wrong sample", local_err->message);
+    g_clear_error(&local_err);
+    syna_usb_drain_int(s->tls->usb, 30);
+    *stage_passed = FALSE;
+    return TRUE;
+  }
+
+  if (local_err)
+    g_propagate_error(error, local_err);
+  return FALSE;
 }

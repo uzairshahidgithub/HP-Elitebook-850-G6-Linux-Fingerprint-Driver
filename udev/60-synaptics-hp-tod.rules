@@ -1,20 +1,20 @@
 # Synaptics Validity / FS7600 HP Fingerprint Sensors (libfprint-2-tod1-synaptics-hp)
 
-# Validity / HP EliteBook G4/G5/G6 sensors
-SUBSYSTEM=="usb", ATTRS{idVendor}=="06cb", ATTRS{idProduct}=="00b7", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="auto"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="06cb", ATTRS{idProduct}=="009a", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="auto"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="138a", ATTRS{idProduct}=="0090", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="auto"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="138a", ATTRS{idProduct}=="0097", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="auto"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="138a", ATTRS{idProduct}=="009d", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="auto"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="138a", ATTRS{idProduct}=="00ab", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="auto"
+# Validity / HP EliteBook G4/G5/G6 sensors (power/control="on" prevents xHCI runtime autosuspend resets mid-scan)
+SUBSYSTEM=="usb", ATTRS{idVendor}=="06cb", ATTRS{idProduct}=="00b7", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="on"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="06cb", ATTRS{idProduct}=="009a", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="on"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="138a", ATTRS{idProduct}=="0090", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="on"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="138a", ATTRS{idProduct}=="0097", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="on"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="138a", ATTRS{idProduct}=="009d", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="on"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="138a", ATTRS{idProduct}=="00ab", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="on"
 
 # Synaptics FS7600 Tudor / HP EliteBook 840 G8 sensors (sp154167.exe)
-SUBSYSTEM=="usb", ATTRS{idVendor}=="06cb", ATTRS{idProduct}=="00c0", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="auto"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="06cb", ATTRS{idProduct}=="00c4", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="auto"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="06cb", ATTRS{idProduct}=="00d8", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="auto"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="06cb", ATTRS{idProduct}=="00df", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="auto"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="06cb", ATTRS{idProduct}=="00e9", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="auto"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="06cb", ATTRS{idProduct}=="00f0", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="auto"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="06cb", ATTRS{idProduct}=="0103", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="auto"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="06cb", ATTRS{idProduct}=="0104", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="auto"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="06cb", ATTRS{idProduct}=="0106", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="auto"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="06cb", ATTRS{idProduct}=="00c0", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="on"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="06cb", ATTRS{idProduct}=="00c4", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="on"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="06cb", ATTRS{idProduct}=="00d8", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="on"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="06cb", ATTRS{idProduct}=="00df", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="on"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="06cb", ATTRS{idProduct}=="00e9", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="on"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="06cb", ATTRS{idProduct}=="00f0", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="on"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="06cb", ATTRS{idProduct}=="0103", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="on"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="06cb", ATTRS{idProduct}=="0104", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="on"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="06cb", ATTRS{idProduct}=="0106", MODE="0660", GROUP="plugdev", TAG+="uaccess", ATTR{power/control}="on"

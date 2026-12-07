@@ -152,7 +152,7 @@ Compared directly against the legacy `python3-validity` (`0.16~hp8`) + `open-fpr
 - **On-Chip Biometric Storage (`StgWindsor`)**: Supports `list`, `delete`, `clear_storage`, per-user Windows-style SID (`S-1-5-21-...-<uid>`) resolution mapped back to Linux `getpwnam()` / `getpwuid()`, and automatic replacement of same-finger slots.
 - **`systemd` Sandbox Integration**: Ships `/usr/lib/systemd/system/fprintd.service.d/10-synaptics-hp-tod.conf` (`ReadWritePaths=-/var/lib/synaptics-hp-tod`) so calibration persists cleanly even under `fprintd`'s `ProtectSystem=strict` hardening.
 - **Smart `usb_discover` Coexistence**: Scores `100` for Validity/HP sensors lacking upstream support (`06CB:00B7`, `06CB:009A`, `138A:0090/0097/009D/00AB`, `06CB:00C0`, `06CB:00D8`) and `40` fallback for Tudor PIDs already handled by upstream `libfprint` `synaptics` (`06CB:00C4..0106`, score `50`).
-- **Hardened USB Power & Permissions**: Installs `60-synaptics-hp-tod.rules` with `ATTR{power/control}="auto"`, `GROUP="plugdev"`, and `TAG+="uaccess"`.
+- **Hardened USB Power & Permissions**: Installs `60-synaptics-hp-tod.rules` with `ATTR{power/control}="on"` (preventing runtime autosuspend disconnects during active enrollment), `GROUP="plugdev"`, and `TAG+="uaccess"`.
 
 ---
 
