@@ -1,0 +1,30 @@
+# Build directories
+/build/
+/build-*/
+/obj-*/
+/dist/
+*.o
+*.a
+*.lo
+*.la
+
+# Python virtual environments & caches
+/.venv/
+__pycache__/
+*.py[cod]
+
+# Debian debhelper staging artifacts
+/debian/.debhelper/
+/debian/libfprint-2-tod1-synaptics-hp/
+/debian/files
+/debian/*.substvars
+/debian/debhelper-build-stamp
+
+# Extracted proprietary vendor dumps / scratch
+/extracted_sp154167/
+/analysis/
+
+# Editor / OS clutter
+.DS_Store
+*.swp
+*~

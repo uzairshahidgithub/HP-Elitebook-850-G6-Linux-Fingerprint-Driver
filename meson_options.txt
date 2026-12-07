@@ -1,0 +1,6 @@
+option('tod_driver_dir', type: 'string', value: '',
+  description: 'Override installation directory for libfprint-2-tod1 module')
+option('udev_rules_dir', type: 'string', value: '',
+  description: 'Override installation directory for udev rules')
+option('systemd_unit_dir', type: 'string', value: '',
+  description: 'Override installation directory for systemd system unit drop-ins')

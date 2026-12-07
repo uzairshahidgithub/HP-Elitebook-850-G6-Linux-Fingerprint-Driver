@@ -1,0 +1,10 @@
+libfprint-2-tod1-synaptics-hp (1.0.0-1) unstable; urgency=medium
+
+  * Initial native C libfprint-2-tod1 driver release derived from clean-room
+    reverse engineering of HP SoftPaq sp154167.exe and live 06CB:00B7 sensor
+    protocol analysis.
+  * Supports full Validity TLS 1.2 PSK/ECDH capture, enroll, verify, identify,
+    list, delete, clear_storage, and persistent /var/lib/synaptics-hp-tod
+    calibration cache with fprintd.service ReadWritePaths integration.
+
+ -- Muhammad Uzair <uzairrshahid@gmail.com>  Tue, 08 Dec 2026 00:30:00 +0500
