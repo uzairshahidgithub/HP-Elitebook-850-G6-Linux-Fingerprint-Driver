@@ -16,6 +16,7 @@ __pycache__/
 # Debian debhelper staging artifacts
 /debian/.debhelper/
 /debian/libfprint-2-tod1-synaptics-hp/
+/debian/*.debhelper.log
 /debian/files
 /debian/*.substvars
 /debian/debhelper-build-stamp
