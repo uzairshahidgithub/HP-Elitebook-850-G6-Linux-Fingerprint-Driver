@@ -7,19 +7,6 @@ Developed by [Muhammad Uzair](https://github.com/uzairshahidgithub)
 
 Engineered from live protocol captures on the HP EliteBook 850 G6 (`06CB:00B7`, `0x0d51` silicon) alongside static binary analysis of HP SoftPaq `sp154167.exe` (`6.0.130.1110`), it implements the full USB bulk/interrupt transport, DMI-bound TLS 1.2 `0xC005` pairing channel, persistent calibration cache, and `StgWindsor` on-chip biometric storage management in a lightweight ~244 KB shared library.
 
-```text
-============================================================================
-  _   _ ____    _____ _ _ _       ____              _     _____ ____  
- | | | |  _ \  | ____| (_) |_ ___| __ )  ___   ___ | | __|  ___|  _ \ 
- | |_| | |_) | |  _| | | | __/ _ \  _ \ / _ \ / _ \| |/ /| |_  | |_) |
- |  _  |  __/  | |___| | | ||  __/ |_) | (_) | (_) |   < |  _| |  __/ 
- |_| |_|_|     |_____|_|_|\__\___|____/ \___/ \___/|_|\_\|_|   |_|    
-
-  Developed by github.com/uzairshahidgithub
-  Native libfprint-2-tod1 Biometric Driver for HP Linux (v1.0.0)
-============================================================================
-```
-
 ---
 
 ## Table of Contents
