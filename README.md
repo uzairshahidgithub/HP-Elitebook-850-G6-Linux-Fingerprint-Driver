@@ -2,18 +2,22 @@
 
 <img src="app/icons/hicolor/256x256/apps/com.uzairshahid.FingerprintDriverHardware.png" width="112" alt="Fingerprint Driver Hardware Icon">
 
-<h1>Fingerprint Driver Hardware</h1>
+<h1>Fingerprint Driver Hardware for Linux</h1>
 
-<p>A unified Linux fingerprint package combining a <strong>GTK4 / Libadwaita guided health &amp; enrollment app</strong> with a <strong>native C <code>libfprint-2</code> TOD driver</strong> for HP EliteBook Synaptics Validity sensors — working natively with <code>fprintd</code>, GNOME, XFCE, KDE, and PAM.</p>
+<p>Unified Linux driver and GTK4 desktop utility for Synaptics and Validity USB touch fingerprint readers (<code>06CB</code> / <code>138A</code>) across HP EliteBook, ZBook, ThinkPad, and compatible laptops using standard <code>fprintd</code>.</p>
 
 <p>
-  <a href="https://github.com/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver/releases"><img src="https://img.shields.io/badge/Release-v2.9.7-blue?style=flat-square" alt="Release v2.9.7"></a>
-  <a href="https://github.com/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver/releases"><img src="https://img.shields.io/badge/Platform-Ubuntu%20%7C%20Fedora-informational?style=flat-square" alt="Ubuntu and Fedora"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0%20%2F%20LGPL--2.1-green?style=flat-square" alt="License"></a>
+  <a href="https://github.com/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver/releases/tag/v2.9.7"><img src="https://img.shields.io/badge/Release-v2.9.7-blue?style=flat-square" alt="Release v2.9.7"></a>
+  <a href="https://github.com/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver/releases"><img src="https://img.shields.io/badge/Packages-.deb%20%7C%20.rpm-2ea44f?style=flat-square" alt="Ubuntu .deb and Fedora .rpm"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0%20%2F%20LGPL--2.1-lightgrey?style=flat-square" alt="License"></a>
+  <a href="https://github.com/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver/stargazers"><img src="https://img.shields.io/github/stars/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver?style=flat-square&label=Star%20Repo" alt="GitHub Stars"></a>
 </p>
 
+<p>If this driver gets your Linux fingerprint reader working, consider starring the repository so other laptop owners running the same sensor can find it.</p>
+
 <p>
-  <a href="https://github.com/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver/releases">Download Releases</a> ·
+  <a href="https://github.com/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver/releases">Download v2.9.7</a> ·
+  <a href="#supported-hardware">Supported Hardware</a> ·
   <a href="#quick-installation">Quick Install</a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="docs/GUIDE.md">Build &amp; Troubleshooting</a>
@@ -25,28 +29,34 @@
 
 <div align="left">
 
-## Overview
+## Why This Exists
 
-Many HP business laptops ship with Synaptics Validity Touch fingerprint sensors with no official HP Linux driver. **Fingerprint Driver Hardware** replaces legacy Python workarounds (`python3-validity` / `open-fprintd`) with a single native package:
+Many HP EliteBook, ZBook, ThinkPad, and Latitude laptops come with Synaptics Validity touch readers (`06CB:00B7`, `06CB:009A`, `138A:00AB`, `138A:0090`, `138A:0097`, `138A:009D`). These chips need a TLS 1.2 (`0xC005`) host handshake and flash calibration before Linux can scan a finger. Upstream `libfprint` leaves them unsupported, and older Python workarounds (`python3-validity` with `open-fprintd`) fight with GNOME, KDE, XFCE, and `systemd`.
 
-- **Combined App + Native TOD Driver**: Ships the GTK4/Libadwaita `fingerprint-driver-hardware` app, `libfprint-2-tod1-synaptics-hp.so`, USB `udev` rules (`power/control="on"`), PolicyKit policy, and `fprintd` systemd override together.
-- **Standard `fprintd` Integration**: Enrolls directly into the system biometric store so **GNOME Settings**, **XFCE**, **KDE**, `sudo`, and display managers work out of the box.
-- **On-Chip Storage & Guarded Recovery (`2.9.7`)**: Uses hardware `StgWindsor` flash templates, persists calibration across reboots, and safely reclaims stale deleted-record history when zero live templates remain.
+**Fingerprint Driver Hardware** puts a native C `libfprint-2` Touch OEM (`tod-1`) driver, `udev` power rules, `fprintd` sandbox configuration, and a GTK4 Libadwaita enrollment app inside one package. Everything runs through the distribution's normal `fprintd` daemon and `pam_fprintd`, so login screens, lock screens, `sudo`, and desktop settings work together without custom forks.
 
 ## Supported Hardware
 
-| USB ID | Target Laptop / Sensor Family | Status |
-|---|---|---|
-| `06CB:00B7` | **HP EliteBook 850 G6 / 840 G6 / ZBook G6** (`0x0d51`) | Supported (TLS 1.2 + capture; tested on `06CB:00B7`) |
-| `06CB:009A` | Synaptics / ThinkPad Validity | Supported (TLS 1.2 + capture) |
-| `138A:00AB` | HP EliteBook 840 G5 / ZBook G5 | Supported (TLS 1.2 + capture) |
-| `138A:0090`, `0097`, `009D` | Synaptics VFS7500 / 7552 Series | Supported (TLS 1.2 + capture) |
-| `06CB:00C0`, `06CB:00D8` | HP EliteBook 840 G8 (`sp154167.exe` Tudor) | Probe only (capture not yet supported) |
-| `06CB:00C4`, `00DF`, `00E9`, `00F0`, `0103`, `0104`, `0106` | Standard FS7600 Tudor Series | Fallback (`defers to upstream libfprint`) |
+Any Linux laptop carrying one of these Synaptics or Validity USB IDs shares the same underlying Validity silicon (`SYN 57K0`, `VSI 55E`, `SYN 73A0`, `SYN 109A`):
+
+| USB ID (`lsusb`) | Chip / Controller Family | Typical Laptops | Support Level |
+|---|---|---|---|
+| `06CB:00B7` | Synaptics Validity `0x0d51` / `0x0969` (`57K0`) | HP EliteBook 850 G6, 840 G6, ZBook G6 | Supported (tested on `06CB:00B7`) |
+| `06CB:009A` | Synaptics Validity VFS7552 (`blobs_9a`) | Lenovo ThinkPad T470, T480, X1 Carbon | Supported (TLS 1.2 + capture) |
+| `138A:00AB` | Validity `0x0d51` / `0x0969` | HP EliteBook 840 G5, ZBook G5 | Supported (TLS 1.2 + capture) |
+| `138A:0090`, `0097`, `009D` | Validity VFS7500 / VFS7552 | ThinkPad T460/T470, Dell Latitude, HP G4/G5 | Supported (TLS 1.2 + capture) |
+| `06CB:00C0`, `06CB:00D8` | Synaptics FS7600 Tudor (`sp154167.exe`) | HP EliteBook 840 G8 | Probe only (capture unsupported) |
+| `06CB:00C4`, `00DF`, `00E9`, `00F0`, `0103`, `0104`, `0106` | Standard FS7600 Tudor | Newer Synaptics Tudor laptops | Fallback (defers to upstream `libfprint`) |
+
+Check your reader before installing:
+
+```bash
+lsusb | grep -iE "06cb|138a"
+```
 
 ## Quick Installation
 
-Download **`v2.9.7-1`** from [GitHub Releases](https://github.com/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver/releases) (or use the [`releases/`](releases/) folder directly):
+Download **`v2.9.7-1`** from [GitHub Releases](https://github.com/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver/releases) or install straight from [`releases/`](releases/):
 
 **Ubuntu / Debian (`amd64`):**
 ```bash
@@ -63,26 +73,28 @@ fprintd-list "$USER"
 fingerprint-driver-hardware
 ```
 
-Upgrading automatically replaces the older standalone `libfprint-2-tod1-synaptics-hp`, `open-fprintd`, and `python3-validity` packages.
+Installing replaces the older standalone `libfprint-2-tod1-synaptics-hp`, `open-fprintd`, and `python3-validity` packages cleanly via package metadata. Works with GNOME Settings, XFCE (`LightDM` + `pam_fprintd`), KDE Plasma, Cinnamon, Sway, Hyprland, and terminal CLI (`fprintd-enroll`, `fprintd-verify`).
 
 ## Documentation
 
-- **[Architecture & Protocol (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md)** — Mermaid architecture diagrams, TLS 1.2 `0xC005` pairing sequence, flash `StgWindsor` DB, and repository layout.
-- **[Build, Releases & Troubleshooting (`docs/GUIDE.md`)](docs/GUIDE.md)** — Meson build steps, full `2.0.0–2.9.7` package history & SHA-256 checksums, verification table, diagnostics, and uninstall steps.
-- **[Product Specification (`PRODUCT.md`)](PRODUCT.md)** — App behavior, local metrics policy, and hardware/OS boundaries.
+* **[Architecture & Protocol (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md)**: System diagrams, TLS 1.2 `0xC005` pairing sequence, `0x0007` idle capture recovery, `2.9.7` flash partition rebuild logic, GTK4 app design, and repository layout.
+* **[Build, Releases & Troubleshooting (`docs/GUIDE.md`)](docs/GUIDE.md)**: Meson build from source, full `2.0.0` to `2.9.7` package history and SHA-256 verification, desktop setup, diagnostics, and uninstall steps.
+* **[Product Specification (`PRODUCT.md`)](PRODUCT.md)**: App scope, local privacy guarantees, and supported API boundaries.
 
 ## Limitations
 
-- **HP EliteBook 840 G8 (`06CB:00C0` / `00D8` Tudor)**: Probed for identification only; host TLS pairing certificates required for capture are not provisioned, so fingerprint enrollment/verification is not supported on those IDs.
-- **Standard `libfprint` / `fprintd` Boundaries**: The app relies strictly on `fprintd` D-Bus signals (`finger-present`, retries, stages) and does not access raw fingerprint images or touch coordinates.
-- **GNOME Settings Visibility**: Upstream GNOME Settings exposes no per-panel switch to hide only fingerprint enrollment while keeping `fprintd` active; both clients share the same system store.
-- **Hardware Status**: `2.9.7` compiles, passes all unit checks (`4/4` driver protocol, `1/1` app status), and builds `.deb`/`.rpm` cleanly; interactive touch enrollment and `2.9.7` flash partition recovery still require on-device laptop verification.
-- **Supported Targets**: Pre-built `.deb`/`.rpm` binaries target Ubuntu `26.04` (`amd64`) and compatible Fedora `x86_64` releases with GTK `4.12+` and Libadwaita `1.5+`.
+* **HP EliteBook 840 G8 (`06CB:00C0`, `06CB:00D8`)**: Detected and probed only. The host-bound TLS pairing certificates needed for capture are not provisioned, so enrollment and verification do not run on those IDs.
+* **Standard `fprintd` API limits**: The GTK4 app listens to `fprintd` contact, retry, and stage signals; it never accesses raw fingerprint images or touch coordinates.
+* **GNOME Settings coexistence**: Upstream GNOME Settings has no per-panel switch to hide only fingerprint enrollment. Both the GTK4 app and GNOME Settings share the same `fprintd` store.
+* **Latest `2.9.7` flash recovery**: Compiles cleanly, passes all unit checks (`4/4` driver protocol, `1/1` app status), and packages into `.deb`/`.rpm`, while the guarded empty-store partition rebuild in `2.9.7` still needs an on-device laptop run after installing.
+* **Supported Linux targets**: Pre-built binaries target Ubuntu `26.04` (`amd64`) and compatible Fedora `x86_64` releases with GTK `4.12+` and Libadwaita `1.5+`. Other distributions can compile from source.
 
-## License & Support
+## License & Community
 
-- **License**: GNU General Public License v3.0 ([`LICENSE`](LICENSE)); `libfprint-2-tod1` driver sources in `src/` are dual-compatible with `LGPL-2.1-or-later`.
-- **Author**: [Muhammad Uzair](https://github.com/uzairshahidgithub) · [uzairrshahid@gmail.com](mailto:uzairrshahid@gmail.com)
-- **Community & Issues**: [GitHub Issues](https://github.com/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver/issues) · [Codemo Teams](https://linktr.ee/codemoteams)
+Licensed under **GNU GPL v3.0** ([`LICENSE`](LICENSE)), with the `libfprint-2-tod1` driver sources in `src/` dual-compatible under **LGPL-2.1-or-later**.
+
+* **Author**: [Muhammad Uzair](https://github.com/uzairshahidgithub) ([uzairrshahid@gmail.com](mailto:uzairrshahid@gmail.com))
+* **Hardware Reports & Issues**: [Open a GitHub Issue](https://github.com/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver/issues) with your laptop model and `lsusb` output.
+* **Community**: [Codemo Teams Discord](https://linktr.ee/codemoteams)
 
 </div>

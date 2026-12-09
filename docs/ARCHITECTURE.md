@@ -1,12 +1,12 @@
 # Architecture & Protocol Reference
 
-Technical breakdown of the **Fingerprint Driver Hardware** desktop application, the native C `libfprint-2` Touch-OEM (`tod-1`) Synaptics Validity driver, USB transport, cryptographic pairing, and on-chip biometric storage.
+Technical breakdown of the **Fingerprint Driver Hardware** desktop application, the native C `libfprint-2` Touch OEM (`tod-1`) Synaptics Validity driver, USB transport, cryptographic pairing, and on-chip biometric storage.
 
 ---
 
 ## System Architecture & Data Flow
 
-Both the bundled GTK4/Libadwaita app (`fingerprint-driver-hardware`) and Linux desktop/PAM clients communicate strictly through upstream `fprintd` (`net.reactivated.Fprint`), backed by `libfprint-2-tod1-synaptics-hp.so`:
+Both the GTK4/Libadwaita app (`fingerprint-driver-hardware`) and Linux desktop or PAM clients talk strictly through upstream `fprintd` (`net.reactivated.Fprint`), backed by `libfprint-2-tod1-synaptics-hp.so`:
 
 ```mermaid
 flowchart TD
@@ -33,7 +33,7 @@ flowchart TD
 
     subgraph Hardware["Synaptics USB Sensor & Local State"]
         Chip["USB Endpoints 0x01 / 0x81 / 0x82 / 0x83"]
-        Flash["On-Chip Flash Partition 1 & 6 & DB Partition"]
+        Flash["On-Chip Flash Partition 1, 6 & DB Partition"]
         Cache["/var/lib/synaptics-hp-tod/calib-*.bin"]
     end
 
@@ -50,7 +50,7 @@ flowchart TD
 
 ## Cryptographic Pairing & TLS Protocol
 
-Validity sensors (`06CB:00B7`, `0x0d51` silicon) enforce mutual authentication over USB bulk endpoint `0x01`/`0x81` using custom-framed TLS 1.2 (`0x44 00 00 00`) with cipher suite `0xC005` (`TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA`):
+Validity sensors (`06CB:00B7`, `0x0d51` silicon) require mutual authentication over USB bulk endpoints `0x01` and `0x81` using custom-framed TLS 1.2 (`0x44 00 00 00`) with cipher suite `0xC005` (`TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA`):
 
 ```mermaid
 sequenceDiagram
@@ -74,26 +74,26 @@ sequenceDiagram
 ## Core Engineering Details
 
 ### 1. Capture, Retry & Enrollment State Machine (`syna_capture.c`, `syna_hp_driver.c`)
-- **Idle poll timeout handling (`0x0007`)**: Firmware caps each `build_cmd_02` hardware poll window; when no finger touches before expiry, `get_prg_status2` returns `0x0007`. The driver stops capture (`0x04`), checks `GCancellable`, and re-arms cleanly instead of aborting D-Bus enrollment.
-- **Per-touch transaction close (`0x69 00`) & bad-sample removal**: `syna_sensor_enroll_step()` preserves `key_inout` and `tmpl_inout` in local temporaries until both `0x6B` template updates pass, unconditionally closes each step with `0x69 00`, discards rejected samples cleanly, drains `EP_INT_IN`, and triggers a `450 ms` cancellable LED-off debounce (`FP_DEVICE_RETRY_CENTER_FINGER`) for GNOME/app retries.
-- **Verify / Identify pre-capture**: `match_worker()` performs `glow_start` -> `syna_sensor_capture(SYNA_CAPTURE_IDENTIFY)` -> `glow_end` before running `0x5E` matching, handling both `05 ...` and `04 00 01 00 db` no-match packets cleanly.
-- **Calibration caching**: Frame averaging & `bitpack` calibration blobs persist across reboots under `/var/lib/synaptics-hp-tod/` (verified against Flash Partition `6` SHA-256).
+* **Idle poll timeout handling (`0x0007`)**: Firmware caps each `build_cmd_02` hardware poll window. When no finger touches before expiry, `get_prg_status2` returns `0x0007`. The driver stops capture (`0x04`), checks `GCancellable`, and re-arms without aborting D-Bus enrollment.
+* **Per-touch transaction close (`0x69 00`) & bad-sample removal**: `syna_sensor_enroll_step()` keeps `key_inout` and `tmpl_inout` in local temporaries until both `0x6B` template updates pass, unconditionally closes each step with `0x69 00`, discards rejected samples cleanly, drains `EP_INT_IN`, and triggers a `450 ms` cancellable LED-off debounce (`FP_DEVICE_RETRY_CENTER_FINGER`) for GNOME and app retries.
+* **Verify / Identify pre-capture**: `match_worker()` performs `glow_start`, then `syna_sensor_capture(SYNA_CAPTURE_IDENTIFY)`, then `glow_end` before running `0x5E` matching, handling both `05 ...` and `04 00 01 00 db` no-match packets.
+* **Calibration caching**: Frame averaging and `bitpack` calibration blobs stay cached across reboots under `/var/lib/synaptics-hp-tod/` and are verified against Flash Partition `6` SHA-256.
 
 ### 2. Shared Flash Storage & `2.9.7` Guarded Recovery (`syna_flash.c`)
-- **Inventory accuracy**: Parses total database objects and root count as separate 16-bit fields (`u16` each).
-- **Deleted-history recovery (`< 32 KiB` free)**: Before enrollment, inspects the full live record tree. Only when **zero active fingerprint templates** and **zero unrecognized records** exist anywhere in the sensor database does the driver erase the dedicated template-database partition, recreate `StgWindsor`, and verify the clean store before enrolling.
-- **Account safety**: If any active fingerprint from any account or any unknown record exists, automatic cleanup is skipped and details are logged to the `fprintd` journal.
-- **Metadata retention**: Empty user metadata rows are preserved after template deletion to minimize deleted-record churn across repeated enroll/remove cycles.
+* **Inventory parsing**: Reads total database objects and root count as separate 16-bit fields (`u16` each).
+* **Deleted-history recovery (`< 32 KiB` free)**: Before enrollment, the driver inspects the full live record tree. Only when zero active fingerprint templates and zero unrecognized records exist anywhere in the sensor database does the driver erase the template-database partition, recreate `StgWindsor`, and verify the rebuilt store before continuing enrollment.
+* **Account protection**: If any active fingerprint from any account or any unknown record exists, automatic cleanup is skipped and details are logged to the `fprintd` journal.
+* **Metadata retention**: Empty user metadata rows stay in place after template deletion to cut deleted-record churn across repeated enroll and remove cycles.
 
 ### 3. Desktop Application (`app/main.c`)
-- Built with GTK4 + Libadwaita (`com.uzairshahid.FingerprintDriverHardware`).
-- Uses PolicyKit authorization before listing or mutating prints for the signed-in user via `fprintd` D-Bus.
-- Drives a live fingerprint guide synced to `fprintd` `finger-present` / stage-progress signals without claiming access to raw images or sensor touch coordinates.
-- Stores custom user-friendly fingerprint labels separately in private user config without altering system `fprintd` slots, and records local timing/outcome service counters without biometric templates or usernames.
+* Built with GTK4 and Libadwaita (`com.uzairshahid.FingerprintDriverHardware`).
+* Prompts PolicyKit authorization before listing or changing prints for the signed-in account through `fprintd` D-Bus.
+* Syncs a live fingerprint guide to `fprintd` `finger-present` and stage-progress signals without claiming access to raw images or sensor coordinates.
+* Saves custom fingerprint aliases separately in private user config without altering system `fprintd` slots, and logs local timing and outcome counters without storing biometric templates or usernames.
 
 ### 4. USB Power & Systemd Isolation (`udev/`, `systemd/`)
-- **`udev/60-synaptics-hp-tod.rules`**: Sets `ATTR{power/control}="on"`, `GROUP="plugdev"`, and `TAG+="uaccess"` so xHCI runtime autosuspend (`2000 ms`) cannot drop active enrollment sessions on `06CB:00B7`.
-- **`systemd/10-synaptics-hp-tod.conf`**: Adds `ReadWritePaths=-/var/lib/synaptics-hp-tod` to `fprintd.service` so calibration caching works cleanly under `ProtectSystem=strict`.
+* **`udev/60-synaptics-hp-tod.rules`**: Sets `ATTR{power/control}="on"`, `GROUP="plugdev"`, and `TAG+="uaccess"` so xHCI runtime autosuspend (`2000 ms`) does not drop active enrollment sessions on `06CB:00B7`.
+* **`systemd/10-synaptics-hp-tod.conf`**: Adds `ReadWritePaths=-/var/lib/synaptics-hp-tod` to `fprintd.service` so calibration caching works cleanly under `ProtectSystem=strict`.
 
 ---
 
@@ -132,7 +132,7 @@ sequenceDiagram
 ├── debian/                              # Debian packaging metadata & maintainer scripts
 ├── scripts/
 │   ├── build-packages.sh                # Wrapper invoking app/build-packages.sh
-│   └── gen_tables.py                    # C protocol table generator
+│   └── gen_tables.py                    # C protocol table generator script
 └── releases/                            # Pre-built .deb, .rpm, SHA256SUMS & Windows .exe
 ```
 
@@ -140,6 +140,6 @@ sequenceDiagram
 
 ## Security & Privacy
 
-- **DMI Hardware Binding**: Partition 1 host private keys remain encrypted under AES-256-CBC + HMAC-SHA256 (`GWK`) derived from system DMI `product_name` and `product_serial`; no plaintext private keys touch disk.
-- **Encrypted USB Channel**: Capture frames, template matching, and `StgWindsor` writes run inside mutually authenticated TLS 1.2 (`0xC005`).
-- **Local-Only Metrics**: The app records local operation timing and retry outcomes without storing images, templates, finger names, or usernames, and sends zero telemetry.
+* **DMI Hardware Binding**: Partition 1 host private keys remain encrypted under AES-256-CBC + HMAC-SHA256 (`GWK`) derived from system DMI `product_name` and `product_serial`; plaintext private keys never touch disk.
+* **Encrypted USB Channel**: Capture frames, template matching, and `StgWindsor` writes travel inside mutually authenticated TLS 1.2 (`0xC005`).
+* **Local-Only Metrics**: The app stores local operation timing and retry outcomes without images, templates, finger labels, or usernames, and sends zero network telemetry.
