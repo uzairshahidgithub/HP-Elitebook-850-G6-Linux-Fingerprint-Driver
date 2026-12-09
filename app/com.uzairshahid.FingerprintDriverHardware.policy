@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
+<policyconfig>
+  <vendor>Fingerprint Driver Hardware</vendor>
+  <vendor_url>https://github.com/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver</vendor_url>
+  <action id="com.uzairshahid.FingerprintDriverHardware.access">
+    <description>Unlock fingerprint access</description>
+    <message>Authenticate to view and manage fingerprints for your current account</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

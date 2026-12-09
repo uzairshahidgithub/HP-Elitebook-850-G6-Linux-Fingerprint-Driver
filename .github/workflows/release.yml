@@ -1,0 +1,117 @@
+name: Publish GitHub Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v2.9.7)'
+        required: true
+        default: 'v2.9.7'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Verify Checksums & Publish Release Assets
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release version and verify SHA256SUMS
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VER="${TAG#v}"
+          VER="${VER%-1}"
+
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "ver=${VER}" >> "${GITHUB_OUTPUT}"
+
+          if [ ! -f releases/SHA256SUMS ]; then
+            echo "Missing releases/SHA256SUMS" >&2
+            exit 1
+          fi
+
+          (
+            cd releases
+            sha256sum -c SHA256SUMS
+          )
+
+          ASSETS=""
+          for f in \
+            "releases/fingerprint-driver-hardware_${VER}-1_amd64.deb" \
+            "releases/fingerprint-driver-hardware-${VER}-1.x86_64.rpm" \
+            "releases/SHA256SUMS" \
+            "releases/sp154167-hp-windows11-reference.exe"
+          do
+            if [ -f "$f" ]; then
+              ASSETS+="${f}"$'\n'
+            fi
+          done
+
+          if [ -z "$ASSETS" ]; then
+            echo "No release assets matched version ${VER}" >&2
+            exit 1
+          fi
+
+          {
+            echo "files<<EOF"
+            printf '%s' "$ASSETS"
+            echo "EOF"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Generate release notes
+        run: |
+          VER="${{ steps.meta.outputs.ver }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          {
+            echo "## Fingerprint Driver Hardware (${TAG})"
+            echo ""
+            echo "Combined package shipping the **Fingerprint Driver Hardware** GTK4/Libadwaita app, native C \`libfprint-2-tod1\` Synaptics Validity driver, udev rules, Polkit policy, and \`fprintd\` systemd drop-in."
+            echo ""
+            echo "### Quick Install"
+            echo ""
+            echo "**Ubuntu / Debian (amd64):**"
+            echo '```bash'
+            echo "sudo apt install ./fingerprint-driver-hardware_${VER}-1_amd64.deb"
+            echo '```'
+            echo ""
+            echo "**Fedora / RHEL (x86_64):**"
+            echo '```bash'
+            echo "sudo dnf install ./fingerprint-driver-hardware-${VER}-1.x86_64.rpm"
+            echo '```'
+            echo ""
+            echo "### Changelog (\`debian/changelog\`)"
+            echo '```text'
+            awk -v ver="${VER}-1" '
+              BEGIN { show = 0 }
+              $0 ~ "^fingerprint-driver-hardware \\(" ver "\\)" { show = 1 }
+              show { print }
+              show && /^ -- / { exit }
+            ' debian/changelog || head -n 12 debian/changelog
+            echo '```'
+            echo ""
+            echo "### SHA-256 Verification"
+            echo '```text'
+            grep -E "(${VER}-1|sp154167)" releases/SHA256SUMS || cat releases/SHA256SUMS
+            echo '```'
+          } > /tmp/release-notes.md
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Fingerprint Driver Hardware ${{ steps.meta.outputs.tag }}
+          body_path: /tmp/release-notes.md
+          files: ${{ steps.meta.outputs.files }}
+          make_latest: true
+          generate_release_notes: false

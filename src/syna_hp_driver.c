@@ -35,6 +35,7 @@ struct _FpiDeviceSynaHp {
   SynaTudorInfo tudor;
 
   gboolean      usb_open;
+  gboolean      usb_init_done;
   gboolean      tls_init_done;
   gboolean      tls_open;
   gboolean      sensor_open;
@@ -43,6 +44,17 @@ struct _FpiDeviceSynaHp {
   GCancellable *bound_dev_cancel;
   gulong        dev_cancel_id;
 };
+
+typedef struct {
+  GMainContext *context;
+  FpDevice *device;
+} SynaFingerReporter;
+
+static void wait_ms_cancellable(GCancellable *cancellable, guint total_ms);
+static void capture_finger_status(gboolean present, gpointer user_data);
+static void post_enroll_progress(GMainContext *ctx, FpDevice *dev,
+                                gint completed_stages, gint new_nr_stages,
+                                GError *retry_err);
 
 G_DECLARE_FINAL_TYPE(FpiDeviceSynaHp, fpi_device_syna_hp, FPI, DEVICE_SYNA_HP, FpDevice)
 G_DEFINE_TYPE(FpiDeviceSynaHp, fpi_device_syna_hp, FP_TYPE_DEVICE)
@@ -104,6 +116,214 @@ uid_to_username(uint32_t uid)
   if (pw && pw->pw_name)
     return g_strdup(pw->pw_name);
   return g_strdup_printf("uid-%u", uid);
+}
+
+static gboolean
+user_has_finger_subtype(SynaDbUser *user, uint16_t subtype, uint16_t *finger_dbid_out)
+{
+  if (!user || !user->fingers)
+    return FALSE;
+  for (guint i = 0; i < user->fingers->len; i++) {
+    SynaDbFinger *finger = &g_array_index(user->fingers, SynaDbFinger, i);
+    if (finger->subtype == subtype) {
+      if (finger_dbid_out)
+        *finger_dbid_out = finger->dbid;
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
+static gboolean
+user_has_finger_record(SynaDbUser *user, uint16_t finger_dbid, uint16_t subtype)
+{
+  if (!user || !user->fingers)
+    return FALSE;
+  for (guint i = 0; i < user->fingers->len; i++) {
+    SynaDbFinger *finger = &g_array_index(user->fingers, SynaDbFinger, i);
+    if (finger->dbid == finger_dbid && finger->subtype == subtype)
+      return TRUE;
+  }
+  return FALSE;
+}
+
+static gboolean
+enroll_slot_is_free(FpiDeviceSynaHp *self, uint32_t uid, uint16_t subtype,
+                    gboolean *has_sensor_templates, gboolean *has_user_record,
+                    GError **error)
+{
+  if (has_sensor_templates)
+    *has_sensor_templates = FALSE;
+  if (has_user_record)
+    *has_user_record = FALSE;
+  uint16_t stg_dbid = 0;
+  GArray *user_ids = NULL;
+  if (!syna_db_get_user_storage(&self->tls, "StgWindsor", &stg_dbid, &user_ids, error))
+    return FALSE;
+  if (stg_dbid == 0) {
+    if (user_ids)
+      g_array_free(user_ids, TRUE);
+    return TRUE;
+  }
+
+  gboolean already_enrolled = FALSE;
+  guint sensor_print_count = 0;
+  guint current_user_print_count = 0;
+  guint user_record_count = user_ids ? user_ids->len : 0;
+  for (guint i = 0; user_ids && i < user_ids->len; i++) {
+    uint16_t user_dbid = g_array_index(user_ids, uint16_t, i);
+    SynaDbUser *user = NULL;
+    if (!syna_db_get_user(&self->tls, user_dbid, &user, error)) {
+      if (error && g_error_matches(*error, FP_DEVICE_ERROR,
+                                   FP_DEVICE_ERROR_DATA_NOT_FOUND)) {
+        g_clear_error(error);
+        continue;
+      }
+      g_array_free(user_ids, TRUE);
+      return FALSE;
+    }
+    if (!user)
+      continue;
+
+    if (user->fingers)
+      sensor_print_count += user->fingers->len;
+    if (user->fingers && user->fingers->len > 0 && has_sensor_templates)
+      *has_sensor_templates = TRUE;
+    uint32_t record_uid = syna_extract_uid_from_sid_bytes(user->sid_bytes, user->sid_len);
+    if (record_uid == uid) {
+      /* Keep an empty user record for reuse. Deletion is a tombstone in the
+       * sensor DB and does not make its flash bytes available again. */
+      if (has_user_record)
+        *has_user_record = TRUE;
+      if (user->fingers)
+        current_user_print_count += user->fingers->len;
+      if (user_has_finger_subtype(user, subtype, NULL))
+        already_enrolled = TRUE;
+    }
+    syna_db_user_free(user);
+  }
+  if (user_ids)
+    g_array_free(user_ids, TRUE);
+
+  SynaDbInfo info;
+  if (!syna_db_get_info(&self->tls, &info, error))
+    return FALSE;
+  fp_warn("Enrollment storage inventory: free=%u of %u bytes (used=%u); total DB objects including deleted=%u; root entries=%u; listed user records=%u; stored finger templates=%u; current-user templates=%u",
+          info.free, info.total, info.used, info.records, info.root_count, user_record_count,
+          sensor_print_count, current_user_print_count);
+
+  /* Deleted DB objects consume flash history even after their finger entry is
+   * gone. Rebuild the dedicated template partition only when space is low and
+   * the driver can prove the complete live tree contains no templates. */
+  if (!already_enrolled && info.free < 32u * 1024u) {
+    gboolean reclaimed = FALSE;
+    gboolean modified = FALSE;
+    GError *cleanup_error = NULL;
+    if (!syna_db_reclaim_deleted_if_empty(&self->tls, self->blobs,
+                                          &reclaimed, &modified,
+                                          &cleanup_error)) {
+      if (modified) {
+        if (cleanup_error)
+          g_propagate_error(error, cleanup_error);
+        else
+          g_set_error_literal(error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_GENERAL,
+                              "Sensor database recovery started but did not complete");
+        return FALSE;
+      }
+      fp_warn("Automatic deleted-record cleanup was skipped after a non-destructive inspection error: %s",
+              cleanup_error ? cleanup_error->message : "unknown database inspection error");
+      g_clear_error(&cleanup_error);
+    } else if (reclaimed) {
+      if (has_user_record)
+        *has_user_record = FALSE;
+      user_record_count = 0;
+      sensor_print_count = 0;
+      current_user_print_count = 0;
+      if (!syna_db_get_info(&self->tls, &info, error))
+        return FALSE;
+    }
+  }
+
+  if (already_enrolled) {
+    g_set_error_literal(error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_DATA_DUPLICATE,
+                        "This finger position is already enrolled. Remove it before enrolling it again.");
+    return FALSE;
+  }
+  return TRUE;
+}
+
+static gboolean
+enroll_storage_fits(FpiDeviceSynaHp *self, size_t tmpl_len, size_t tid_len,
+                    gboolean has_user_record, gboolean exact, GError **error)
+{
+  SynaDbInfo info;
+  if (!syna_db_get_info(&self->tls, &info, error))
+    return FALSE;
+
+  /* Finger record: template + sensor ID + 48-byte wrapper + 64-byte DB overhead.
+   * A first enrollment also needs a 76-byte SID user record plus DB overhead. */
+  const size_t user_record_need = has_user_record ? 0 : 140;
+  const size_t required = tmpl_len + tid_len + 112 + user_record_need;
+  if (info.free >= required)
+    return TRUE;
+
+  g_set_error(error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_DATA_FULL,
+              exact
+                ? "Sensor shared fingerprint database full (free=%u of %u bytes, need=%zu; total DB objects including deleted=%u, root entries=%u); no fingerprint was saved"
+                : "Sensor shared fingerprint database full (free=%u of %u bytes, need at least %zu; total DB objects including deleted=%u, root entries=%u); enrollment stopped before collecting the remaining touches",
+              info.free, info.total, required, info.records, info.root_count);
+  return FALSE;
+}
+
+static gboolean
+enroll_reject_duplicate_capture(FpiDeviceSynaHp *self, GMainContext *ctx, FpDevice *dev,
+                                GError **error)
+{
+  const guint max_attempts = 8;
+  for (guint attempt = 0; attempt < max_attempts; attempt++) {
+    gboolean retry_needed = FALSE;
+    syna_sensor_glow_start(&self->tls, NULL);
+    SynaFingerReporter reporter = { ctx, dev };
+    gboolean captured = syna_sensor_capture(&self->sensor, SYNA_CAPTURE_IDENTIFY,
+                                             capture_finger_status, &reporter,
+                                             &retry_needed, self->op_cancel, error);
+    syna_sensor_glow_end(&self->tls, NULL);
+    if (!captured)
+      return FALSE;
+    if (retry_needed) {
+      post_enroll_progress(ctx, dev, 0, 0,
+                           fpi_device_retry_new(FP_DEVICE_RETRY_CENTER_FINGER));
+      wait_ms_cancellable(self->op_cancel, 300);
+      continue;
+    }
+
+    SynaMatchOutcome outcome = SYNA_MATCH_NO_MATCH;
+    uint32_t matched_user = 0;
+    uint16_t matched_subtype = 0;
+    if (!syna_sensor_match(&self->sensor, &outcome, &matched_user, &matched_subtype,
+                           self->op_cancel, error))
+      return FALSE;
+    if (outcome == SYNA_MATCH_OK) {
+      g_set_error_literal(error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_DATA_DUPLICATE,
+                          "This finger already matches a fingerprint stored on the reader. Remove that enrollment before adding this finger again.");
+      return FALSE;
+    }
+    if (outcome == SYNA_MATCH_NO_MATCH) {
+      post_enroll_progress(ctx, dev, 0, 0,
+                           fpi_device_retry_new(FP_DEVICE_RETRY_REMOVE_FINGER));
+      wait_ms_cancellable(self->op_cancel, 300);
+      return TRUE;
+    }
+
+    post_enroll_progress(ctx, dev, 0, 0,
+                         fpi_device_retry_new(FP_DEVICE_RETRY_CENTER_FINGER));
+    wait_ms_cancellable(self->op_cancel, 300);
+  }
+
+  g_set_error(error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_GENERAL,
+              "Could not check whether this finger is already enrolled after %u scans; clean and dry the sensor, then retry",
+              max_attempts);
+  return FALSE;
 }
 
 /* extract_uid_from_sid replaced by syna_extract_uid_from_sid_bytes() in syna_flash.c */
@@ -231,6 +451,8 @@ probe_worker(GTask *task, gpointer source_object, gpointer task_data G_GNUC_UNUS
   self->tls_init_done = FALSE;
 
   if (!ok) {
+    if (error)
+      fp_warn("Probe for %04x:%04x failed: %s", self->vid, self->pid, error->message);
     probe_result_free(res);
     g_task_return_error(task, error);
     return;
@@ -330,6 +552,52 @@ wait_ms_cancellable(GCancellable *cancellable, guint total_ms)
   }
 }
 
+typedef struct {
+  FpDevice *device;
+  FpFingerStatusFlags status;
+} FingerStatusUpdate;
+
+static gboolean
+apply_finger_status(gpointer user_data)
+{
+  FingerStatusUpdate *update = user_data;
+  fpi_device_report_finger_status(update->device, update->status);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+finger_status_update_free(gpointer user_data)
+{
+  FingerStatusUpdate *update = user_data;
+  g_clear_object(&update->device);
+  g_free(update);
+}
+
+static void
+post_finger_status(GMainContext *context, FpDevice *device, gboolean present)
+{
+  if (!context || !device)
+    return;
+
+  FingerStatusUpdate *update = g_new0(FingerStatusUpdate, 1);
+  update->device = g_object_ref(device);
+  update->status = present ? FP_FINGER_STATUS_PRESENT : FP_FINGER_STATUS_NEEDED;
+
+  /* Keep contact visible long enough for desktop clients to paint the live state. */
+  GSource *source = present ? g_idle_source_new() : g_timeout_source_new(140);
+  g_source_set_priority(source, G_PRIORITY_DEFAULT);
+  g_source_set_callback(source, apply_finger_status, update, finger_status_update_free);
+  g_source_attach(source, context);
+  g_source_unref(source);
+}
+
+static void
+capture_finger_status(gboolean present, gpointer user_data)
+{
+  SynaFingerReporter *reporter = user_data;
+  post_finger_status(reporter->context, reporter->device, present);
+}
+
 static gboolean
 open_validity(FpiDeviceSynaHp *self, GError **error)
 {
@@ -341,6 +609,7 @@ open_validity(FpiDeviceSynaHp *self, GError **error)
     serial = g_strdup_printf("%04x:%04x", self->vid, self->pid);
 
   syna_usb_init(&self->usb, udev);
+  self->usb_init_done = TRUE;
   syna_tls_init(&self->tls, &self->usb);
   self->tls_init_done = TRUE;
 
@@ -433,10 +702,10 @@ cleanup_session(FpiDeviceSynaHp *self)
     self->tls_open = FALSE;
     self->tls_init_done = FALSE;
   }
-  if (self->usb_open) {
-    syna_usb_close_interface(&self->usb);
+  if (self->usb_init_done) {
     syna_usb_clear(&self->usb);
     self->usb_open = FALSE;
+    self->usb_init_done = FALSE;
   }
 }
 
@@ -455,14 +724,19 @@ open_worker(GTask *task, gpointer source_object, gpointer task_data G_GNUC_UNUSE
 
   if (self->proto == SYNA_PROTO_VALIDITY) {
     if (!open_validity(self, &error)) {
+      if (error)
+        fp_warn("Open for %04x:%04x failed: %s", self->vid, self->pid, error->message);
       cleanup_session(self);
       g_task_return_error(task, error);
       return;
     }
   } else {
     syna_usb_init(&self->usb, udev);
+    self->usb_init_done = TRUE;
     if (!syna_usb_open_interface(&self->usb, FALSE, &error)) {
-      syna_usb_clear(&self->usb);
+      if (error)
+        fp_warn("Open for %04x:%04x failed: %s", self->vid, self->pid, error->message);
+      cleanup_session(self);
       g_task_return_error(task, error);
       return;
     }
@@ -598,7 +872,9 @@ match_worker(GTask *task, gpointer source_object, gpointer task_data,
 
   gboolean retry_needed = FALSE;
   syna_sensor_glow_start(&self->tls, NULL);
+  SynaFingerReporter reporter = { g_task_get_context(task), FP_DEVICE(self) };
   gboolean cap_ok = syna_sensor_capture(&self->sensor, SYNA_CAPTURE_IDENTIFY,
+                                        capture_finger_status, &reporter,
                                         &retry_needed, self->op_cancel, &error);
   syna_sensor_glow_end(&self->tls, NULL);
 
@@ -788,6 +1064,20 @@ enroll_worker(GTask *task, gpointer source_object, gpointer task_data G_GNUC_UNU
   FpFinger finger = fp_print_get_finger(print);
   uint32_t uid = username_to_uid(username);
   uint16_t subtype = syna_fp_finger_to_subtype(finger);
+  gboolean has_sensor_templates = FALSE;
+  gboolean has_user_record = FALSE;
+
+  if (!enroll_slot_is_free(self, uid, subtype, &has_sensor_templates,
+                           &has_user_record, &error)) {
+    g_task_return_error(task, error);
+    return;
+  }
+
+  if (has_sensor_templates &&
+      !enroll_reject_duplicate_capture(self, ctx, dev, &error)) {
+    g_task_return_error(task, error);
+    return;
+  }
 
   if (!syna_sensor_enroll_create(&self->tls, &error)) {
     g_task_return_error(task, error);
@@ -813,7 +1103,9 @@ enroll_worker(GTask *task, gpointer source_object, gpointer task_data G_GNUC_UNU
 
     gboolean retry_needed = FALSE;
     syna_sensor_glow_start(&self->tls, NULL);
-    if (!syna_sensor_capture(&self->sensor, SYNA_CAPTURE_ENROLL, &retry_needed,
+    SynaFingerReporter reporter = { ctx, dev };
+    if (!syna_sensor_capture(&self->sensor, SYNA_CAPTURE_ENROLL,
+                             capture_finger_status, &reporter, &retry_needed,
                              self->op_cancel, &error)) {
       syna_sensor_glow_end(&self->tls, NULL);
       break;
@@ -831,9 +1123,12 @@ enroll_worker(GTask *task, gpointer source_object, gpointer task_data G_GNUC_UNU
 
     if (retry_needed || !step_ok) {
       consec_retries++;
+      fp_warn("Enrollment sample not accepted (retry %d/%d, stage %d)",
+              consec_retries, max_consec_retries, stage);
       if (consec_retries >= max_consec_retries) {
-        g_set_error_literal(&error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_GENERAL,
-                            "Enrollment aborted after repeated unreadable samples");
+        g_set_error(&error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_GENERAL,
+                    "Enrollment aborted after %d unreadable samples; place the same finger flat when prompted",
+                    consec_retries);
         break;
       }
       post_enroll_progress(ctx, dev, stage, 0,
@@ -845,8 +1140,6 @@ enroll_worker(GTask *task, gpointer source_object, gpointer task_data G_GNUC_UNU
     consec_retries = 0;
     stage++;
     if (tid) {
-      gint final_nr = stage;
-      post_enroll_progress(ctx, dev, stage, final_nr, NULL);
       break;
     }
 
@@ -860,6 +1153,10 @@ enroll_worker(GTask *task, gpointer source_object, gpointer task_data G_GNUC_UNU
     if (bump_nr > 0)
       nr_stages = bump_nr;
     post_enroll_progress(ctx, dev, stage, bump_nr, NULL);
+    if (tmpl && tmpl_len > 0 &&
+        !enroll_storage_fits(self, tmpl_len, tid ? tid_len : 0,
+                             has_user_record, tid != NULL, &error))
+      break;
     /* Pause briefly with LED off so the user lifts before the next touch capture arms. */
     wait_ms_cancellable(self->op_cancel, 250);
   }
@@ -899,15 +1196,18 @@ enroll_worker(GTask *task, gpointer source_object, gpointer task_data G_GNUC_UNU
 
   if (usr) {
     user_dbid = usr->dbid;
-    /* Replace any existing slot for same finger subtype cleanly */
-    for (guint i = 0; i < usr->fingers->len; i++) {
-      SynaDbFinger *f = &g_array_index(usr->fingers, SynaDbFinger, i);
-      if (f->subtype == subtype)
-        syna_db_del_record(&self->tls, self->blobs, f->dbid, NULL);
+    if (user_has_finger_subtype(usr, subtype, NULL)) {
+      g_set_error_literal(&error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_DATA_DUPLICATE,
+                          "This finger position became enrolled during the operation. Remove it before enrolling it again.");
+      goto db_err;
     }
+    if (!enroll_storage_fits(self, tmpl_len, tid_len, TRUE, TRUE, &error))
+      goto db_err;
     syna_db_user_free(usr);
     usr = NULL;
   } else {
+    if (!enroll_storage_fits(self, tmpl_len, tid_len, FALSE, TRUE, &error))
+      goto db_err;
     if (!syna_db_new_user(&self->tls, self->blobs, stg_dbid, uid, &user_dbid, &error))
       goto db_err;
   }
@@ -927,10 +1227,13 @@ enroll_worker(GTask *task, gpointer source_object, gpointer task_data G_GNUC_UNU
 
   g_free(tmpl);
   g_free(tid);
+  post_enroll_progress(ctx, dev, stage, stage, NULL);
   g_task_return_pointer(task, g_object_ref(print), g_object_unref);
   return;
 
 db_err:
+  /* Keep a newly-created empty account record after a failed template write.
+   * Removing it only creates a deleted DB object; enrollment can reuse it. */
   if (usr)
     syna_db_user_free(usr);
   g_free(tmpl);
@@ -1039,52 +1342,74 @@ delete_worker(GTask *task, gpointer source_object, gpointer task_data G_GNUC_UNU
   FpPrint *print = NULL;
   fpi_device_get_delete_data(FP_DEVICE(self), &print);
   GError *error = NULL;
-
+  uint16_t stg_dbid = 0;
+  uint16_t user_dbid = 0;
   uint16_t finger_dbid = 0;
-  gboolean have_id = FALSE;
+  uint16_t subtype = syna_fp_finger_to_subtype(fp_print_get_finger(print));
+  uint32_t uid = username_to_uid(fp_print_get_username(print));
+  SynaDbUser *user = NULL;
 
   g_autoptr(GVariant) fpi_data = NULL;
   g_object_get(print, "fpi-data", &fpi_data, NULL);
+  guint16 data_user_dbid = 0;
+  guint16 data_subtype = 0;
+  gboolean has_record_id = FALSE;
   if (fpi_data && g_variant_is_of_type(fpi_data, G_VARIANT_TYPE("(yqqq)"))) {
     guint8 ver = 0;
-    guint16 u_dbid = 0, sub = 0;
-    g_variant_get(fpi_data, "(yqqq)", &ver, &u_dbid, &finger_dbid, &sub);
-    (void)ver;
-    (void)u_dbid;
-    (void)sub;
-    have_id = TRUE;
+    g_variant_get(fpi_data, "(yqqq)", &ver, &data_user_dbid, &finger_dbid, &data_subtype);
+    has_record_id = ver == 1 && data_user_dbid != 0 && finger_dbid != 0;
   }
 
-  if (!have_id) {
-    uint16_t stg_dbid = 0;
-    uint32_t uid = username_to_uid(fp_print_get_username(print));
-    uint16_t subtype = syna_fp_finger_to_subtype(fp_print_get_finger(print));
-    SynaDbUser *usr = NULL;
+  if (!syna_db_get_user_storage(&self->tls, "StgWindsor", &stg_dbid, NULL, &error))
+    goto delete_error;
+  if (stg_dbid == 0 || !syna_db_lookup_user(&self->tls, stg_dbid, uid, &user, &error))
+    goto delete_error;
+  if (!user) {
+    g_set_error_literal(&error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_DATA_NOT_FOUND,
+                        "No fingerprint account record exists for this Linux user");
+    goto delete_error;
+  }
 
-    if (syna_db_get_user_storage(&self->tls, "StgWindsor", &stg_dbid, NULL, NULL) &&
-        syna_db_lookup_user(&self->tls, stg_dbid, uid, &usr, NULL) && usr) {
-      for (guint i = 0; i < usr->fingers->len; i++) {
-        SynaDbFinger *f = &g_array_index(usr->fingers, SynaDbFinger, i);
-        if (f->subtype == subtype) {
-          finger_dbid = f->dbid;
-          have_id = TRUE;
-          break;
-        }
-      }
-      syna_db_user_free(usr);
+  user_dbid = user->dbid;
+  if (has_record_id) {
+    if (data_user_dbid != user_dbid || data_subtype != subtype ||
+        !user_has_finger_record(user, finger_dbid, subtype)) {
+      g_set_error_literal(&error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+                          "The selected fingerprint record no longer belongs to this account");
+      goto delete_error;
     }
+  } else if (!user_has_finger_subtype(user, subtype, &finger_dbid)) {
+    g_set_error_literal(&error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_DATA_NOT_FOUND,
+                        "The selected finger position is not enrolled for this account");
+    goto delete_error;
   }
+  syna_db_user_free(user);
+  user = NULL;
 
-  if (have_id && !syna_db_del_record(&self->tls, self->blobs, finger_dbid, &error)) {
-    if (g_error_matches(error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_DATA_NOT_FOUND)) {
-      g_clear_error(&error);
-    } else {
-      g_task_return_error(task, error);
-      return;
-    }
+  if (!syna_db_del_record(&self->tls, self->blobs, finger_dbid, &error))
+    goto delete_error;
+
+  SynaDbUser *remaining = NULL;
+  if (!syna_db_get_user(&self->tls, user_dbid, &remaining, &error)) {
+    if (!g_error_matches(error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_DATA_NOT_FOUND))
+      goto delete_error;
+    g_clear_error(&error);
+  } else if (user_has_finger_record(remaining, finger_dbid, subtype)) {
+    syna_db_user_free(remaining);
+    g_set_error_literal(&error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_GENERAL,
+                        "The sensor still lists the fingerprint after deleting its record");
+    goto delete_error;
   }
+  syna_db_user_free(remaining);
 
   g_task_return_boolean(task, TRUE);
+  return;
+
+delete_error:
+  syna_db_user_free(user);
+  g_task_return_error(task, error ? error :
+    g_error_new_literal(FP_DEVICE_ERROR, FP_DEVICE_ERROR_GENERAL,
+                        "Fingerprint removal failed without a sensor error detail"));
 }
 
 static void
@@ -1125,13 +1450,29 @@ clear_storage_worker(GTask *task, gpointer source_object, gpointer task_data G_G
   for (guint i = 0; user_ids && i < user_ids->len; i++) {
     uint16_t user_dbid = g_array_index(user_ids, uint16_t, i);
     SynaDbUser *usr = NULL;
-    if (!syna_db_get_user(&self->tls, user_dbid, &usr, NULL) || !usr)
+    if (!syna_db_get_user(&self->tls, user_dbid, &usr, &error)) {
+      if (g_error_matches(error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_DATA_NOT_FOUND)) {
+        g_clear_error(&error);
+        continue;
+      }
+      goto clear_storage_error;
+    }
+    if (!usr)
       continue;
     for (guint j = 0; usr->fingers && j < usr->fingers->len; j++) {
       SynaDbFinger *f = &g_array_index(usr->fingers, SynaDbFinger, j);
-      syna_db_del_record(&self->tls, self->blobs, f->dbid, NULL);
+      if (!syna_db_del_record(&self->tls, self->blobs, f->dbid, &error)) {
+        if (g_error_matches(error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_DATA_NOT_FOUND)) {
+          g_clear_error(&error);
+          continue;
+        }
+        syna_db_user_free(usr);
+        goto clear_storage_error;
+      }
     }
-    syna_db_del_record(&self->tls, self->blobs, user_dbid, NULL);
+    /* Keep user metadata rows after deleting their fingers. Synaptics marks
+     * deleted rows as historical objects; dropping the tiny empty user row
+     * creates more unreclaimable history without returning flash capacity. */
     syna_db_user_free(usr);
   }
 
@@ -1139,6 +1480,14 @@ clear_storage_worker(GTask *task, gpointer source_object, gpointer task_data G_G
     g_array_free(user_ids, TRUE);
 
   g_task_return_boolean(task, TRUE);
+  return;
+
+clear_storage_error:
+  if (user_ids)
+    g_array_free(user_ids, TRUE);
+  g_task_return_error(task, error ? error :
+    g_error_new_literal(FP_DEVICE_ERROR, FP_DEVICE_ERROR_GENERAL,
+                        "Clearing fingerprint storage failed without a sensor error detail"));
 }
 
 static void

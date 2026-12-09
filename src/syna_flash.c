@@ -5,6 +5,13 @@
 #include <fpi-device.h>
 #include <string.h>
 
+#define SYNA_DB_ENROLLMENT_RESERVE (32u * 1024u)
+
+typedef struct {
+  uint16_t dbid;
+  uint16_t type;
+} SynaDbNodeRef;
+
 static inline uint16_t
 rd_u16_le(const uint8_t *p)
 {
@@ -132,6 +139,9 @@ syna_flash_get_fw_info(SynaTls *tls, uint8_t partition, SynaFwInfo *out,
 gboolean
 syna_flash_call_cleanups(SynaTls *tls, GError **error)
 {
+  /* 0x1a commits pending DB mutations. It is not flash compaction: DB info
+   * continues counting deleted objects, so do not assume a delete reclaimed
+   * capacity just because this command succeeded. */
   uint8_t cmd = 0x1a;
   uint8_t *rsp = NULL;
   size_t rsp_len = 0;
@@ -407,8 +417,141 @@ syna_db_get_info(SynaTls *tls, SynaDbInfo *out, GError **error)
   out->total = rd_u32_le(p + 8);
   out->used = rd_u32_le(p + 12);
   out->free = rd_u32_le(p + 16);
-  out->records = rd_u32_le(p + 20);
+  /* These are separate uint16 fields. Reading them as one uint32 combined
+   * total_objects with nroots, yielding bogus counts such as 65558. */
+  out->records = rd_u16_le(p + 20);
+  out->root_count = rd_u16_le(p + 22);
+  if ((size_t)rsp_len < 2 + 24 + (size_t)out->root_count * 2) {
+    g_free(rsp);
+    g_set_error(error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO,
+                "Truncated db_info root list (roots=%u)", out->root_count);
+    return FALSE;
+  }
+  out->root_id = out->root_count ? rd_u16_le(p + 24) : 0;
   g_free(rsp);
+  return TRUE;
+}
+
+static gboolean
+syna_db_get_children(SynaTls *tls, uint16_t dbid, uint16_t *type_out,
+                     GArray **children_out, GError **error)
+{
+  uint8_t cmd[3] = { 0x46, 0, 0 };
+  wr_u16_le(cmd + 1, dbid);
+  uint8_t *rsp = NULL;
+  size_t rsp_len = 0;
+
+  *children_out = NULL;
+  if (!syna_tls_cmd(tls, cmd, sizeof(cmd), &rsp, &rsp_len, NULL, error))
+    return FALSE;
+  if (!syna_check_status(rsp, rsp_len, "db_get_children", error)) {
+    g_free(rsp);
+    return FALSE;
+  }
+  if (rsp_len < 14) {
+    g_free(rsp);
+    g_set_error_literal(error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO,
+                        "Short database children reply");
+    return FALSE;
+  }
+
+  uint16_t child_count = rd_u16_le(rsp + 10);
+  if ((size_t)rsp_len < 14 + (size_t)child_count * 4) {
+    g_free(rsp);
+    g_set_error(error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO,
+                "Truncated database children reply (children=%u)", child_count);
+    return FALSE;
+  }
+
+  if (type_out)
+    *type_out = rd_u16_le(rsp + 4);
+  GArray *children = g_array_sized_new(FALSE, FALSE, sizeof(SynaDbNodeRef), child_count);
+  for (uint16_t i = 0; i < child_count; i++) {
+    const uint8_t *entry = rsp + 14 + (size_t)i * 4;
+    SynaDbNodeRef child = { rd_u16_le(entry), rd_u16_le(entry + 2) };
+    g_array_append_val(children, child);
+  }
+  g_free(rsp);
+  *children_out = children;
+  return TRUE;
+}
+
+static gboolean
+syna_db_record_type_is_known(uint16_t type)
+{
+  /* Types used by the StgWindsor DB API: storage, user, finger, and data.
+   * Type 1 is the firmware's top-level container used when creating storage. */
+  return type == 1 || type == 4 || type == 5 || type == 6 ||
+         type == 8 || type == 0x0b;
+}
+
+static gboolean
+syna_db_tree_is_empty_and_known(SynaTls *tls, const SynaDbInfo *info,
+                                gboolean *has_templates, gboolean *known,
+                                GError **error)
+{
+  *has_templates = FALSE;
+  *known = FALSE;
+  if (info->root_count != 1 || info->root_id == 0) {
+    fp_warn("Skipping sensor database cleanup: expected one non-zero root, found %u (id=%u)",
+            info->root_count, info->root_id);
+    return TRUE;
+  }
+
+  GArray *queue = g_array_new(FALSE, FALSE, sizeof(SynaDbNodeRef));
+  GHashTable *visited = g_hash_table_new(g_direct_hash, g_direct_equal);
+  SynaDbNodeRef root = { info->root_id, 0 };
+  g_array_append_val(queue, root);
+  for (guint index = 0; index < queue->len; index++) {
+    SynaDbNodeRef current = g_array_index(queue, SynaDbNodeRef, index);
+    gpointer key = GUINT_TO_POINTER((guint)current.dbid + 1);
+    if (g_hash_table_contains(visited, key))
+      continue;
+    g_hash_table_add(visited, key);
+    if (g_hash_table_size(visited) > info->records) {
+      fp_warn("Skipping sensor database cleanup: live tree exceeds reported object count");
+      goto done;
+    }
+
+    uint16_t parent_type = 0;
+    GArray *children = NULL;
+    if (!syna_db_get_children(tls, current.dbid, &parent_type, &children, error)) {
+      g_hash_table_unref(visited);
+      g_array_unref(queue);
+      return FALSE;
+    }
+    if (!syna_db_record_type_is_known(parent_type)) {
+      fp_warn("Skipping sensor database cleanup: unrecognized live record type 0x%04x", parent_type);
+      g_array_unref(children);
+      goto done;
+    }
+    if (parent_type == 6 || parent_type == 0x0b) {
+      *has_templates = TRUE;
+      g_array_unref(children);
+      goto done;
+    }
+
+    for (guint i = 0; i < children->len; i++) {
+      SynaDbNodeRef child = g_array_index(children, SynaDbNodeRef, i);
+      if (!syna_db_record_type_is_known(child.type)) {
+        fp_warn("Skipping sensor database cleanup: unrecognized live child type 0x%04x", child.type);
+        g_array_unref(children);
+        goto done;
+      }
+      if (child.type == 6 || child.type == 0x0b) {
+        *has_templates = TRUE;
+        g_array_unref(children);
+        goto done;
+      }
+      g_array_append_val(queue, child);
+    }
+    g_array_unref(children);
+  }
+  *known = TRUE;
+
+done:
+  g_hash_table_unref(visited);
+  g_array_unref(queue);
   return TRUE;
 }
 
@@ -563,8 +706,8 @@ db_new_record(SynaTls *tls, const SynaPidBlobs *blobs,
 
   if (info.free < data_len + 64) {
     g_set_error(error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_DATA_FULL,
-                "Sensor flash database full (free=%u, need=%zu)",
-                info.free, data_len + 64);
+                "Sensor shared fingerprint database full (free=%u of %u bytes, need=%zu; total DB objects including deleted=%u, root entries=%u)",
+                info.free, info.total, data_len + 64, info.records, info.root_count);
     return FALSE;
   }
 
@@ -598,6 +741,117 @@ db_new_record(SynaTls *tls, const SynaPidBlobs *blobs,
     ok = FALSE;
   }
   return ok;
+}
+
+gboolean
+syna_db_reclaim_deleted_if_empty(SynaTls *tls, const SynaPidBlobs *blobs,
+                                 gboolean *reclaimed, gboolean *modified,
+                                 GError **error)
+{
+  if (reclaimed) *reclaimed = FALSE;
+  if (modified) *modified = FALSE;
+
+  SynaDbInfo info;
+  if (!syna_db_get_info(tls, &info, error))
+    return FALSE;
+  if (info.free >= SYNA_DB_ENROLLMENT_RESERVE)
+    return TRUE;
+
+  gboolean has_templates = FALSE;
+  gboolean known_tree = FALSE;
+  if (!syna_db_tree_is_empty_and_known(tls, &info, &has_templates, &known_tree, error))
+    return FALSE;
+  if (has_templates) {
+    fp_warn("Skipping automatic sensor database cleanup: active fingerprint template exists; preserving enrolled prints");
+    return TRUE;
+  }
+  if (!known_tree) {
+    fp_warn("Skipping automatic sensor database cleanup: the complete live record tree could not be proven safe to reset");
+    return TRUE;
+  }
+
+  uint16_t storage_id = 0;
+  GArray *user_ids = NULL;
+  if (!syna_db_get_user_storage(tls, "StgWindsor", &storage_id, &user_ids, error))
+    return FALSE;
+  if (storage_id == 0) {
+    if (user_ids) g_array_unref(user_ids);
+    fp_warn("Skipping automatic sensor database cleanup: StgWindsor storage is missing");
+    return TRUE;
+  }
+
+  for (guint i = 0; user_ids && i < user_ids->len; i++) {
+    uint16_t user_id = g_array_index(user_ids, uint16_t, i);
+    SynaDbUser *user = NULL;
+    if (!syna_db_get_user(tls, user_id, &user, error)) {
+      if (user_ids) g_array_unref(user_ids);
+      return FALSE;
+    }
+    gboolean has_fingers = user && user->fingers && user->fingers->len > 0;
+    syna_db_user_free(user);
+    if (has_fingers) {
+      if (user_ids) g_array_unref(user_ids);
+      fp_warn("Skipping automatic sensor database cleanup: fprintd still lists enrolled templates");
+      return TRUE;
+    }
+  }
+  if (user_ids) g_array_unref(user_ids);
+
+  SynaFlashInfo flash = { 0 };
+  if (!syna_flash_get_info(tls, &flash, error))
+    return FALSE;
+  uint8_t db_partition = 0;
+  guint db_partitions = 0;
+  for (size_t i = 0; i < flash.num_partitions; i++) {
+    if (flash.partitions[i].type == 3 && flash.partitions[i].size >= info.total) {
+      db_partition = flash.partitions[i].id;
+      db_partitions++;
+    }
+  }
+  syna_flash_info_free(&flash);
+  if (db_partitions != 1) {
+    fp_warn("Skipping automatic sensor database cleanup: found %u unambiguous template database partitions", db_partitions);
+    return TRUE;
+  }
+
+  fp_warn("Reclaiming deleted sensor database history: no live templates found; erasing only the template database partition %u", db_partition);
+  if (modified) *modified = TRUE;
+  if (!syna_flash_erase(tls, blobs, db_partition, error))
+    return FALSE;
+
+  static const uint8_t storage_name[] = "StgWindsor";
+  uint16_t new_storage_id = 0;
+  if (!db_new_record(tls, blobs, 1, 4, 3, storage_name,
+                     sizeof(storage_name), &new_storage_id, error))
+    return FALSE;
+
+  uint16_t verify_storage_id = 0;
+  GArray *verify_users = NULL;
+  if (!syna_db_get_user_storage(tls, "StgWindsor", &verify_storage_id,
+                                &verify_users, error))
+    return FALSE;
+  gboolean verified = verify_storage_id == new_storage_id &&
+                      (!verify_users || verify_users->len == 0);
+  if (verify_users) g_array_unref(verify_users);
+  if (!verified) {
+    g_set_error_literal(error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO,
+                        "The empty sensor database was rebuilt but StgWindsor verification failed");
+    return FALSE;
+  }
+
+  SynaDbInfo after;
+  if (!syna_db_get_info(tls, &after, error))
+    return FALSE;
+  if (after.free < SYNA_DB_ENROLLMENT_RESERVE) {
+    g_set_error(error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_DATA_FULL,
+                "Sensor database reset completed but only %u bytes are free", after.free);
+    return FALSE;
+  }
+
+  fp_warn("Sensor database history reclaimed and empty StgWindsor storage verified (free=%u of %u bytes)",
+          after.free, after.total);
+  if (reclaimed) *reclaimed = TRUE;
+  return TRUE;
 }
 
 gboolean

@@ -1,5 +1,5 @@
-Source: libfprint-2-tod1-synaptics-hp
-Section: libs
+Source: fingerprint-driver-hardware
+Section: utils
 Priority: optional
 Maintainer: Muhammad Uzair <uzairrshahid@gmail.com>
 Build-Depends:
@@ -9,28 +9,32 @@ Build-Depends:
  libglib2.0-dev (>= 2.68),
  libgusb-dev (>= 0.3.0),
  libssl-dev,
+ libgtk-4-dev (>= 4.12),
+ libadwaita-1-dev (>= 1.5),
  meson (>= 0.60),
  ninja-build,
  pkgconf
 Standards-Version: 4.7.0
 Homepage: https://github.com/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver
 
-Package: libfprint-2-tod1-synaptics-hp
+Package: fingerprint-driver-hardware
 Architecture: amd64
-Multi-Arch: same
 Depends:
  ${shlibs:Depends},
  ${misc:Depends},
  fprintd (>= 1.90),
+ polkitd,
  libfprint-2-tod1 (>= 1:1.90),
- udev
-Recommends: libpam-fprintd
-Conflicts: open-fprintd, python3-validity
-Replaces: open-fprintd, python3-validity
-Description: Synaptics Validity / FS7600 HP fingerprint driver for libfprint TOD
- Native C shared driver module (libfprint-2-tod1) supporting Synaptics
- Validity sensors (06CB:00B7, 06CB:009A, 138A:0090, 138A:0097, 138A:009D,
- 138A:00AB) and HP EliteBook 840 G8 Synaptics FS7600 Tudor USB IDs
- (06CB:00C0, 06CB:00C4, 06CB:00D8, 06CB:00DF, 06CB:00E9, 06CB:00F0,
- 06CB:0103, 06CB:0104, 06CB:0106) via standard fprintd/PAM integration
- for GNOME Settings, XFCE, KDE, and other Linux desktop environments.
+ udev,
+ libgtk-4-1 (>= 4.12),
+ libadwaita-1-0 (>= 1.5),
+ libglib2.0-0t64 (>= 2.68),
+ libgusb2a (>= 0.3.0)
+Provides: libfprint-2-tod1-synaptics-hp (= 1.0.0-1)
+Conflicts: libfprint-2-tod1-synaptics-hp, open-fprintd, python3-validity
+Replaces: libfprint-2-tod1-synaptics-hp, open-fprintd, python3-validity
+Description: Synaptics fingerprint reader driver and guided enrollment app
+ Installs the GTK4 Fingerprint Driver Hardware application and the native
+ libfprint TOD module, udev rules, and fprintd systemd configuration as one
+ package. It replaces the previous standalone Synaptics TOD package. HP 840 G8
+ Tudor readers are detected but do not yet support capture in this driver.

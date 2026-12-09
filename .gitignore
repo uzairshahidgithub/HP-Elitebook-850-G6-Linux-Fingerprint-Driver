@@ -1,6 +1,7 @@
 # Build directories
 /build/
 /build-*/
+/app/build*/
 /obj-*/
 /dist/
 *.o
@@ -15,6 +16,8 @@ __pycache__/
 
 # Debian debhelper staging artifacts
 /debian/.debhelper/
+/debian/build-app/
+/debian/fingerprint-driver-hardware/
 /debian/libfprint-2-tod1-synaptics-hp/
 /debian/*.debhelper.log
 /debian/files

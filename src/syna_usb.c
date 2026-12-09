@@ -42,7 +42,18 @@ syna_usb_open_interface(SynaUsb *usb, gboolean allow_reset, GError **error)
     }
     if (g_error_matches(local_err, G_USB_DEVICE_ERROR, G_USB_DEVICE_ERROR_ALREADY_OPEN)) {
       g_clear_error(&local_err);
-      usb->opened_by_us = FALSE;
+      if (usb->opened_by_us) {
+        fp_dbg("USB handle for %04x:%04x is already open by this driver; reusing it",
+               g_usb_device_get_vid(usb->udev), g_usb_device_get_pid(usb->udev));
+      } else {
+        /* libfprint owns the GUsbDevice lifetime for an FpDevice. Borrow its
+         * already-open handle; closing/reopening it here makes libfprint's
+         * later close fail with G_USB_DEVICE_ERROR_NOT_OPEN. */
+        fp_dbg("USB handle for %04x:%04x is already open by libfprint; borrowing it",
+               g_usb_device_get_vid(usb->udev), g_usb_device_get_pid(usb->udev));
+      }
+      /* Keep opened_by_us false for a borrowed handle so cleanup only
+       * releases our interface claim and leaves the device open for libfprint. */
       break;
     }
     if (attempt < 2 &&
@@ -296,6 +307,8 @@ syna_check_status(const uint8_t *rsp, size_t len, const char *ctx, GError **erro
   uint16_t st = syna_rsp_status(rsp, len);
   if (st == 0)
     return TRUE;
+  fp_warn("%s returned sensor status 0x%04x (response length %zu)",
+          ctx ? ctx : "Command", st, len);
   g_set_error(error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO,
               "%s failed with sensor status 0x%04x", ctx ? ctx : "Command", st);
   return FALSE;

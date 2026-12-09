@@ -1,5 +1,5 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Upstream-Name: libfprint-2-tod1-synaptics-hp
+Upstream-Name: Fingerprint Driver Hardware
 Source: https://github.com/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver
 
 Files: *

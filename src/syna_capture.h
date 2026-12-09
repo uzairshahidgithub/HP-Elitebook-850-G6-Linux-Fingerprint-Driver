@@ -17,6 +17,8 @@ typedef enum {
   SYNA_MATCH_RETRY,
 } SynaMatchOutcome;
 
+typedef void (*SynaFingerStatusCallback)(gboolean present, gpointer user_data);
+
 typedef struct {
   uint32_t timestamp;
   uint32_t build;
@@ -69,6 +71,8 @@ gboolean syna_sensor_glow_start(SynaTls *tls, GError **error);
 gboolean syna_sensor_glow_end(SynaTls *tls, GError **error);
 
 gboolean syna_sensor_capture(SynaSensor *s, SynaCaptureMode mode,
+                             SynaFingerStatusCallback status_callback,
+                             gpointer status_user_data,
                              gboolean *retry_needed, GCancellable *cancellable,
                              GError **error);
 

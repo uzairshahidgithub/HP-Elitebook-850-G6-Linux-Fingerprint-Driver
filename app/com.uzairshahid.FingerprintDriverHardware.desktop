@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Fingerprint Driver Hardware
+Comment=Check fingerprint reader health and enroll fingers
+Exec=fingerprint-driver-hardware
+Icon=com.uzairshahid.FingerprintDriverHardware
+StartupWMClass=com.uzairshahid.FingerprintDriverHardware
+Terminal=false
+Type=Application
+Categories=Settings;HardwareSettings;
+StartupNotify=true

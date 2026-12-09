@@ -1,10 +1,131 @@
-libfprint-2-tod1-synaptics-hp (1.0.0-1) unstable; urgency=medium
+fingerprint-driver-hardware (2.9.7-1) unstable; urgency=medium
 
-  * Initial native C libfprint-2-tod1 driver release derived from clean-room
-    reverse engineering of HP SoftPaq sp154167.exe and live 06CB:00B7 sensor
-    protocol analysis.
-  * Supports full Validity TLS 1.2 PSK/ECDH capture, enroll, verify, identify,
-    list, delete, clear_storage, and persistent /var/lib/synaptics-hp-tod
-    calibration cache with fprintd.service ReadWritePaths integration.
+  * Inspect the complete live DB tree before attempting storage recovery.
+  * Rebuild only the template partition when no active or unknown records exist.
+  * Verify the empty StgWindsor store before continuing enrollment.
 
- -- Muhammad Uzair <uzairrshahid@gmail.com>  Tue, 08 Dec 2026 00:30:00 +0500
+ -- Muhammad Uzair <uzairrshahid@gmail.com>  Thu, 10 Dec 2026 03:04:00 +0500
+
+fingerprint-driver-hardware (2.9.6-1) unstable; urgency=medium
+
+  * Parse total DB objects and root count as separate 16-bit fields.
+  * Report deleted-record history and exact shared storage exhaustion details.
+  * Explain that safe on-sensor database compaction is not implemented.
+
+ -- Muhammad Uzair <uzairrshahid@gmail.com>  Thu, 10 Dec 2026 02:04:00 +0500
+
+fingerprint-driver-hardware (2.9.5-1) unstable; urgency=medium
+
+  * Remove only empty current-user fingerprint metadata before enrollment.
+  * Emit shared sensor storage counts in fprintd warnings for diagnosis.
+
+ -- Muhammad Uzair <uzairrshahid@gmail.com>  Thu, 10 Dec 2026 01:52:00 +0500
+
+fingerprint-driver-hardware (2.9.4-1) unstable; urgency=medium
+
+  * Explain shared storage exhaustion when the current account has no prints.
+  * Log privacy-preserving global storage counts during enrollment checks.
+
+ -- Muhammad Uzair <uzairrshahid@gmail.com>  Thu, 10 Dec 2026 01:41:00 +0500
+
+fingerprint-driver-hardware (2.9.3-1) unstable; urgency=medium
+
+  * Report final enrollment progress only after the fingerprint is committed.
+  * Check sensor capacity before enrollment completes and before creating records.
+  * Remove empty user records when a fingerprint save fails.
+
+ -- Muhammad Uzair <uzairrshahid@gmail.com>  Thu, 10 Dec 2026 01:31:00 +0500
+
+fingerprint-driver-hardware (2.9.2-1) unstable; urgency=medium
+
+  * Hide already-enrolled finger positions until their records are removed.
+  * Reject duplicate slots and preflight-match fingers already stored on the reader.
+  * Verify deletion against the correct account record and clean empty account records.
+  * Report full shared sensor storage clearly and preserve clear-storage failures.
+
+ -- Muhammad Uzair <uzairrshahid@gmail.com>  Thu, 10 Dec 2026 00:46:02 +0500
+
+fingerprint-driver-hardware (2.9.1-1) unstable; urgency=medium
+
+  * Set the app window icon explicitly using the installed desktop theme icon.
+
+ -- Muhammad Uzair <uzairrshahid@gmail.com>  Thu, 10 Dec 2026 00:01:14 +0500
+
+fingerprint-driver-hardware (2.9.0-1) unstable; urgency=medium
+
+  * Show success notifications after confirmed enrollment and Test matches.
+  * Add private, app-local fingerprint display names with rename and cleanup.
+  * Guide varied finger placement across sensor-reported enrollment stages.
+  * Install the supplied app artwork in the standard hicolor icon theme.
+
+ -- Muhammad Uzair <uzairrshahid@gmail.com>  Wed, 09 Dec 2026 23:40:00 +0500
+
+fingerprint-driver-hardware (2.8.0-1) unstable; urgency=medium
+
+  * Require desktop PolicyKit authentication before reading saved fingerprints.
+  * Keep the current account's fingerprint list independent of sensor health.
+  * Record local match, no-match, cancellation, and technical test outcomes.
+
+ -- Muhammad Uzair <uzairrshahid@gmail.com>  Wed, 09 Dec 2026 21:25:00 +0500
+
+fingerprint-driver-hardware (2.7.0-1) unstable; urgency=medium
+
+  * Borrow USB handles already owned by libfprint instead of closing them.
+  * Log sensor status codes and open/probe errors to the fprintd journal.
+  * Preserve the full D-Bus error details in the app.
+
+ -- Muhammad Uzair <uzairrshahid@gmail.com>  Wed, 09 Dec 2026 20:55:00 +0500
+
+fingerprint-driver-hardware (2.6.0-1) unstable; urgency=medium
+
+  * Reuse an active USB handle during in-session sensor resets.
+  * Keep stale-handle recovery limited to handles left by earlier failed opens.
+
+ -- Muhammad Uzair <uzairrshahid@gmail.com>  Wed, 09 Dec 2026 20:35:00 +0500
+
+fingerprint-driver-hardware (2.5.0-1) unstable; urgency=medium
+
+  * Close stale USB handles before reopening the fingerprint sensor.
+  * Clean up partially initialized USB sessions after open failures.
+  * Report stale handles separately from readers claimed by other clients.
+
+ -- Muhammad Uzair <uzairrshahid@gmail.com>  Wed, 09 Dec 2026 20:20:00 +0500
+
+fingerprint-driver-hardware (2.4.0-1) unstable; urgency=medium
+
+  * Send live finger status from the TOD driver to fprintd and the enrollment UI.
+  * Turn 0xd51 no-scan replies into a retry prompt instead of silently re-arming.
+  * Validate capture metadata and log scan quality outcomes without biometric data.
+
+ -- Muhammad Uzair <uzairrshahid@gmail.com>  Wed, 09 Dec 2026 20:05:00 +0500
+
+fingerprint-driver-hardware (2.3.0-1) unstable; urgency=medium
+
+  * Show live finger contact from fprintd property-change signals.
+  * Keep accepted enrollment stages visible after the finger is lifted.
+
+ -- Muhammad Uzair <uzairrshahid@gmail.com>  Wed, 09 Dec 2026 19:31:00 +0500
+
+fingerprint-driver-hardware (2.2.0-1) unstable; urgency=medium
+
+  * Translate common fprintd and D-Bus failures into recovery guidance.
+  * Create a fresh system-bus connection for each operation to recover after bus restarts.
+  * Report reader-release failures and verify fingerprint-removal results.
+
+ -- Muhammad Uzair <uzairrshahid@gmail.com>  Wed, 09 Dec 2026 19:16:00 +0500
+
+fingerprint-driver-hardware (2.1.0-1) unstable; urgency=medium
+
+  * Confirm successful enrollment in the current account's fprintd finger list.
+  * Add accepted-stage fingerprint diagram and scan guidance.
+  * Record local operation timing, stage, retry, and outcome metrics without biometric data.
+
+ -- Muhammad Uzair <uzairrshahid@gmail.com>  Wed, 09 Dec 2026 19:03:00 +0500
+
+fingerprint-driver-hardware (2.0.0-1) unstable; urgency=medium
+
+  * Bundle the GTK4 enrollment application and native libfprint TOD module.
+  * Replace the previous standalone Synaptics driver package during upgrade.
+  * Include udev and fprintd service integration in the combined package.
+
+ -- Muhammad Uzair <uzairrshahid@gmail.com>  Wed, 09 Dec 2026 18:30:00 +0500

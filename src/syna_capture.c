@@ -1047,6 +1047,8 @@ stop_capture_cmd(SynaTls *tls)
 
 gboolean
 syna_sensor_capture(SynaSensor *s, SynaCaptureMode mode,
+                    SynaFingerStatusCallback status_callback,
+                    gpointer status_user_data,
                     gboolean *retry_needed, GCancellable *cancellable,
                     GError **error)
 {
@@ -1055,6 +1057,9 @@ syna_sensor_capture(SynaSensor *s, SynaCaptureMode mode,
   while (TRUE) {
     if (cancellable && g_cancellable_set_error_if_cancelled(cancellable, error))
       return FALSE;
+
+    if (status_callback)
+      status_callback(FALSE, status_user_data);
 
     size_t cmd_len = 0;
     uint8_t *cmd = build_cmd_02(s, mode, &cmd_len);
@@ -1089,10 +1094,15 @@ syna_sensor_capture(SynaSensor *s, SynaCaptureMode mode,
     while (TRUE) {
       if (!syna_usb_wait_int(s->tls->usb, ibuf, sizeof(ibuf), &ilen, cancellable, error))
         goto attempt_fail;
-      if (ilen >= 1 && ibuf[0] == 2)
+      if (ilen >= 1 && ibuf[0] == 2) {
+        if (status_callback)
+          status_callback(TRUE, status_user_data);
         break;
+      }
       if (ilen >= 1 && ibuf[0] == 3 &&
           (s->real_device_type == 0x0d51 || s->real_device_type == 0x0969)) {
+        if (status_callback)
+          status_callback(TRUE, status_user_data);
         have_saved = TRUE;
         break;
       }
@@ -1111,6 +1121,8 @@ syna_sensor_capture(SynaSensor *s, SynaCaptureMode mode,
         stop_capture_cmd(s->tls);
         syna_usb_drain_int(s->tls->usb, 20);
         *retry_needed = TRUE;
+        if (status_callback)
+          status_callback(FALSE, status_user_data);
         return TRUE;
       }
       if (ibuf[2] & 4)
@@ -1127,32 +1139,59 @@ syna_sensor_capture(SynaSensor *s, SynaCaptureMode mode,
     if (prg_status == 0x0007) {
       g_free(rsp);
       stop_capture_cmd(s->tls);
+      if (s->real_device_type == 0x0d51 || s->real_device_type == 0x0969) {
+        /* These readers return 0x0007 after a completed touch event when no usable
+         * sample was produced. Ask for a new placement instead of hiding the touch
+         * inside another capture attempt. */
+        fp_warn("Touch scan rejected by the sensor (status 0x0007); requesting a fresh touch");
+        if (status_callback)
+          status_callback(FALSE, status_user_data);
+        *retry_needed = TRUE;
+        return TRUE;
+      }
       fp_dbg("Capture poll window expired with no finger (0x0007); re-arming");
       continue;
     }
 
     if (prg_status != 0) {
-      fp_dbg("Capture aborted with sensor status 0x%04x; requesting retry", prg_status);
+      fp_warn("Capture aborted with sensor status 0x%04x; requesting retry", prg_status);
       g_free(rsp);
       stop_capture_cmd(s->tls);
       syna_usb_drain_int(s->tls->usb, 20);
       *retry_needed = TRUE;
+      if (status_callback)
+        status_callback(FALSE, status_user_data);
       return TRUE;
     }
-    if (rsp_len >= 18) {
-      uint32_t scan_err = rd32(rsp + 14);
-      if (scan_err != 0) {
-        fp_dbg("Capture quality problem: 0x%04x", scan_err);
+    if (rsp_len >= 6) {
+      uint32_t body_len = rd32(rsp + 2);
+      if (body_len < 12 || (gsize)rsp_len < (gsize)6 + body_len) {
+        fp_warn("Capture metadata was truncated (reply=%zu bytes, body=%u bytes); requesting a retry",
+                rsp_len, body_len);
         *retry_needed = TRUE;
+      } else {
+        uint32_t scan_err = rd32(rsp + 14);
+        if (scan_err != 0) {
+          fp_warn("Touch scan rejected by the sensor (quality code 0x%08x); requesting a fresh touch",
+                  scan_err);
+          *retry_needed = TRUE;
+        }
       }
+    } else {
+      fp_warn("Capture metadata reply was too short (%zu bytes); requesting a retry", rsp_len);
+      *retry_needed = TRUE;
     }
     g_free(rsp);
 
     stop_capture_cmd(s->tls);
+    if (status_callback)
+      status_callback(FALSE, status_user_data);
     return TRUE;
 
 attempt_fail:
     stop_capture_cmd(s->tls);
+    if (status_callback)
+      status_callback(FALSE, status_user_data);
     return FALSE;
   }
 }
@@ -1444,7 +1483,8 @@ fail:
       !(cancellable && g_cancellable_is_cancelled(cancellable)) &&
       !g_error_matches(local_err, G_IO_ERROR, G_IO_ERROR_CANCELLED) &&
       local_err->domain != G_USB_DEVICE_ERROR) {
-    fp_dbg("Enrollment step rejected sample (%s); discarding wrong sample", local_err->message);
+    fp_warn("Enrollment rejected one sensor sample (%s); asking for another touch",
+            local_err->message);
     g_clear_error(&local_err);
     syna_usb_drain_int(s->tls->usb, 30);
     *stage_passed = FALSE;

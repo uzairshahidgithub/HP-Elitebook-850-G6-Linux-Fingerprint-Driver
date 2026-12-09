@@ -6,7 +6,24 @@ export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 	dh $@ --buildsystem=meson
 
 override_dh_auto_configure:
-	dh_auto_configure -- \
+	dh_auto_configure --buildsystem=meson -- \
 		-Dtod_driver_dir=/usr/lib/$(DEB_HOST_MULTIARCH)/libfprint-2/tod-1 \
 		-Dudev_rules_dir=/usr/lib/udev/rules.d \
 		-Dsystemd_unit_dir=/usr/lib/systemd/system
+	meson setup debian/build-app app --prefix=/usr --buildtype=release
+
+override_dh_auto_build:
+	dh_auto_build --buildsystem=meson
+	meson compile -C debian/build-app
+
+override_dh_auto_test:
+	dh_auto_test --buildsystem=meson
+	meson test -C debian/build-app --print-errorlogs
+
+override_dh_auto_install:
+	dh_auto_install --buildsystem=meson
+	DESTDIR="$(CURDIR)/debian/fingerprint-driver-hardware" meson install -C debian/build-app --no-rebuild
+
+override_dh_auto_clean:
+	rm -rf debian/build-app
+	dh_auto_clean --buildsystem=meson

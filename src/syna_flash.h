@@ -47,7 +47,9 @@ typedef struct {
   uint32_t total;
   uint32_t used;
   uint32_t free;
-  uint32_t records;
+  uint16_t records;     /* Total DB objects, including deleted records */
+  uint16_t root_count;  /* Number of root object IDs following this header */
+  uint16_t root_id;     /* First root ID; cleanup requires exactly one root */
 } SynaDbInfo;
 
 void syna_flash_info_free(SynaFlashInfo *info);
@@ -74,6 +76,10 @@ uint32_t syna_extract_uid_from_sid_bytes(const uint8_t *buf, size_t len);
 void syna_db_user_free(SynaDbUser *usr);
 
 gboolean syna_db_get_info(SynaTls *tls, SynaDbInfo *out, GError **error);
+/* Rebuild the template database only after proving it has no live templates. */
+gboolean syna_db_reclaim_deleted_if_empty(SynaTls *tls, const SynaPidBlobs *blobs,
+                                          gboolean *reclaimed, gboolean *modified,
+                                          GError **error);
 gboolean syna_db_get_user_storage(SynaTls *tls, const char *name, uint16_t *dbid_out,
                                   GArray **user_ids_out, GError **error);
 gboolean syna_db_lookup_user(SynaTls *tls, uint16_t stg_dbid, uint32_t uid,
