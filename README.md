@@ -7,16 +7,16 @@
 <p>Unified Linux driver and GTK4 desktop utility for Synaptics and Validity USB touch fingerprint readers (<code>06CB</code> / <code>138A</code>) across HP EliteBook, ZBook, ThinkPad, and compatible laptops using standard <code>fprintd</code>.</p>
 
 <p>
-  <a href="https://github.com/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver/releases/tag/v2.9.7"><img src="https://img.shields.io/badge/Release-v2.9.7-blue?style=flat-square" alt="Release v2.9.7"></a>
-  <a href="https://github.com/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver/releases"><img src="https://img.shields.io/badge/Packages-.deb%20%7C%20.rpm-2ea44f?style=flat-square" alt="Ubuntu .deb and Fedora .rpm"></a>
+  <a href="https://github.com/uzairshahidgithub/Synaptics-Fingerprint-Driver-Hardware/releases/tag/v2.9.7"><img src="https://img.shields.io/badge/Release-v2.9.7-blue?style=flat-square" alt="Release v2.9.7"></a>
+  <a href="https://github.com/uzairshahidgithub/Synaptics-Fingerprint-Driver-Hardware/releases"><img src="https://img.shields.io/badge/Packages-.deb%20%7C%20.rpm-2ea44f?style=flat-square" alt="Ubuntu .deb and Fedora .rpm"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0%20%2F%20LGPL--2.1-lightgrey?style=flat-square" alt="License"></a>
-  <a href="https://github.com/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver/stargazers"><img src="https://img.shields.io/github/stars/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver?style=flat-square&label=Star%20Repo" alt="GitHub Stars"></a>
+  <a href="https://github.com/uzairshahidgithub/Synaptics-Fingerprint-Driver-Hardware/stargazers"><img src="https://img.shields.io/github/stars/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver?style=flat-square&label=Star%20Repo" alt="GitHub Stars"></a>
 </p>
 
 <p>If this driver gets your Linux fingerprint reader working, consider starring the repository so other laptop owners running the same sensor can find it.</p>
 
 <p>
-  <a href="https://github.com/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver/releases">Download v2.9.7</a> ·
+  <a href="https://github.com/uzairshahidgithub/Synaptics-Fingerprint-Driver-Hardware/releases">Download v2.9.7</a> ·
   <a href="#supported-hardware">Supported Hardware</a> ·
   <a href="#quick-installation">Quick Install</a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
@@ -56,7 +56,7 @@ lsusb | grep -iE "06cb|138a"
 
 ## Quick Installation
 
-Download **`v2.9.7-1`** from [GitHub Releases](https://github.com/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver/releases) or install straight from [`releases/`](releases/):
+Download **`v2.9.7-1`** from [GitHub Releases](https://github.com/uzairshahidgithub/Synaptics-Fingerprint-Driver-Hardware/releases) or install straight from [`releases/`](releases/):
 
 **Ubuntu / Debian (`amd64`):**
 ```bash
@@ -94,7 +94,7 @@ Installing replaces the older standalone `libfprint-2-tod1-synaptics-hp`, `open-
 Licensed under **GNU GPL v3.0** ([`LICENSE`](LICENSE)), with the `libfprint-2-tod1` driver sources in `src/` dual-compatible under **LGPL-2.1-or-later**.
 
 * **Author**: [Muhammad Uzair](https://github.com/uzairshahidgithub) ([uzairrshahid@gmail.com](mailto:uzairrshahid@gmail.com))
-* **Hardware Reports & Issues**: [Open a GitHub Issue](https://github.com/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver/issues) with your laptop model and `lsusb` output.
+* **Hardware Reports & Issues**: [Open a GitHub Issue](https://github.com/uzairshahidgithub/Synaptics-Fingerprint-Driver-Hardware/issues) with your laptop model and `lsusb` output.
 * **Community**: [Codemo Teams Discord](https://linktr.ee/codemoteams)
 
 </div>

@@ -83,7 +83,7 @@ sha256sum -c SHA256SUMS
 | 2.0.0 to 2.4.0 | [2.0.0 `.deb`](../releases/fingerprint-driver-hardware_2.0.0-1_amd64.deb) | [2.0.0 `.rpm`](../releases/fingerprint-driver-hardware-2.0.0-1.x86_64.rpm) | Combined GTK4 app + native TOD driver package, live stage guidance |
 | Reference | N/A | [`sp154167-hp-windows11-reference.exe`](../releases/sp154167-hp-windows11-reference.exe) | Official HP SoftPaq `6.0.130.1110` (Windows reference; not runnable on Linux) |
 
-Older `2.0.0` to `2.9.6` binaries remain available in [`releases/`](../releases/). Tagged releases with downloadable package assets are published at [GitHub Releases](https://github.com/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver/releases).
+Older `2.0.0` to `2.9.6` binaries remain available in [`releases/`](../releases/). Tagged releases with downloadable package assets are published at [GitHub Releases](https://github.com/uzairshahidgithub/Synaptics-Fingerprint-Driver-Hardware/releases).
 
 ---
 

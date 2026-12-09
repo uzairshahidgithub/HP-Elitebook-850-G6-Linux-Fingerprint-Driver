@@ -4,7 +4,7 @@
  "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
 <policyconfig>
   <vendor>Fingerprint Driver Hardware</vendor>
-  <vendor_url>https://github.com/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver</vendor_url>
+  <vendor_url>https://github.com/uzairshahidgithub/Synaptics-Fingerprint-Driver-Hardware</vendor_url>
   <action id="com.uzairshahid.FingerprintDriverHardware.access">
     <description>Unlock fingerprint access</description>
     <message>Authenticate to view and manage fingerprints for your current account</message>

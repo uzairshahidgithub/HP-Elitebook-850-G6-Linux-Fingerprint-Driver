@@ -14,7 +14,7 @@ e9b8adba1ec345ab351df555020ebb80dd731bc260f7956fa1ce5d7fe2e06e7d  fingerprint-dr
 7d0d7a57a3f509c9fc4092c28a0816411aefa8df8cdf133ac89f468c4aa1d824  fingerprint-driver-hardware_2.9.4-1_amd64.deb
 3e16f17bc3c0abbc5211b1ae247ea2b9f57789b87f153925bc2f06f27f734626  fingerprint-driver-hardware_2.9.5-1_amd64.deb
 76e3c0ff003422f6942d9f474ef565f9de27765b48ea3e476ce792dee4a7b824  fingerprint-driver-hardware_2.9.6-1_amd64.deb
-501f9847267af492fa85192d205e418ebfc699cd2ce260ec3a7955cd42dca2b7  fingerprint-driver-hardware_2.9.7-1_amd64.deb
+ac7fd954eb329566d07b37d37d478344afb6ee1cf3043d7cac25005ad80c3bf9  fingerprint-driver-hardware_2.9.7-1_amd64.deb
 1daaaab97028234b73cfe3bde5eec3c573d38038fd8c5ee757d042a50b703232  fingerprint-driver-hardware-2.0.0-1.x86_64.rpm
 490961cefe6d7f27f50dd52ee8cf2674621d8e846beaded65965ee6411d9c78b  fingerprint-driver-hardware-2.1.0-1.x86_64.rpm
 3bd6a9298d9d08f76e51ca11f072d3ff593a553df8629e058ff7bf4a4611276d  fingerprint-driver-hardware-2.2.0-1.x86_64.rpm
@@ -31,5 +31,5 @@ a713ed28772e8169efd6af99f4d52dee0a6915a01e20dc3d9385534c0b6c924e  fingerprint-dr
 fddc67f7659af9fff5a645cee246feb08ea3503451e3556b20e52166aa339f93  fingerprint-driver-hardware-2.9.4-1.x86_64.rpm
 1522b9e94492f2863d7416d1567135727499a4ea382e00f277720c634c820fb2  fingerprint-driver-hardware-2.9.5-1.x86_64.rpm
 7c70728ff7a176f642256a651d69908a701189067da1e6115997de7475106b51  fingerprint-driver-hardware-2.9.6-1.x86_64.rpm
-2715e9a3756c4cc4e54e579415b92b53133feac643d35ef299c0da94d283dffd  fingerprint-driver-hardware-2.9.7-1.x86_64.rpm
+f92200b4e474cf71bce669d1408982267a64f4ebfb25d2a69bb4ad071e47061d  fingerprint-driver-hardware-2.9.7-1.x86_64.rpm
 2a237660f36bd96e9a7e5e5a42830597f0d4b6440f8073056d6e4843cc034dae  sp154167-hp-windows11-reference.exe

@@ -15,7 +15,7 @@ Build-Depends:
  ninja-build,
  pkgconf
 Standards-Version: 4.7.0
-Homepage: https://github.com/uzairshahidgithub/HP-Elitebook-850-G6-Linux-Fingerprint-Driver
+Homepage: https://github.com/uzairshahidgithub/Synaptics-Fingerprint-Driver-Hardware
 
 Package: fingerprint-driver-hardware
 Architecture: amd64
